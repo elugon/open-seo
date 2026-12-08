@@ -1,6 +1,9 @@
 import { z } from "zod";
 import {
+  apifyAccounting,
   apifyDatasetSchema,
+  apifyGeminiActor,
+  apifyRunSchema,
   normalizeGeminiAnswer,
 } from "./apifyConversationAnswer";
 import { normalizeAiAnswer, type ParsedAiAnswer } from "./dataforseoEvidence";
@@ -47,9 +50,6 @@ export class ConversationProviderError extends Error {
 const BRIGHT_DATA = "https://api.brightdata.com/datasets/v3";
 const CHATGPT_DATASET = "gd_m7aof0k82r803d5bjm";
 const APIFY = "https://api.apify.com/v2";
-const GEMINI_ACTOR = "OhAyagDzCsp4VM4TY"; // topapi/gemini-search-scraper
-const GEMINI_BUILD = "0.1.17";
-const GEMINI_BUILD_ID = "a4CgLCs38afepyarD";
 const KNOWN_REJECTION_STATUS = new Set([
   400, 401, 402, 403, 404, 405, 413, 422, 429,
 ]);
@@ -86,28 +86,6 @@ const brightSnapshotSchema = z
   .max(1);
 
 const apifyReceiptSchema = z.object({ data: z.object({ id: idSchema }) });
-const apifyRunSchema = z.object({
-  data: z.object({
-    id: idSchema,
-    actId: z.literal(GEMINI_ACTOR),
-    buildId: z.literal(GEMINI_BUILD_ID),
-    status: z.enum([
-      "READY",
-      "RUNNING",
-      "TIMING-OUT",
-      "ABORTING",
-      "SUCCEEDED",
-      "FAILED",
-      "TIMED-OUT",
-      "ABORTED",
-    ]),
-    defaultDatasetId: idSchema,
-    usageTotalUsd: z.number().nonnegative().nullish(),
-    chargedEventCounts: z
-      .object({ answer: z.number().int().nonnegative().optional() })
-      .nullish(),
-  }),
-});
 function read<T>(schema: z.ZodType<T>, value: unknown): T {
   const parsed = schema.safeParse(value);
   if (!parsed.success) throw new ConversationProviderError("ambiguous");
@@ -196,9 +174,9 @@ export async function dispatchConversation(
     case "gemini": {
       const cap = z.number().positive().safeParse(input.maxChargeUsd);
       if (!cap.success) throw new ConversationProviderError("rejected");
-      const url = new URL(`${APIFY}/actors/${GEMINI_ACTOR}/runs`);
+      const url = new URL(`${APIFY}/actors/${apifyGeminiActor.id}/runs`);
       url.search = new URLSearchParams({
-        build: GEMINI_BUILD,
+        build: apifyGeminiActor.build,
         maxTotalChargeUsd: String(cap.data),
         timeout: "300",
       }).toString();
@@ -334,11 +312,15 @@ async function downloadApifyDataset(
   );
   const billed = new Set(delivered.map(({ record }) => record));
   for (const record of rows) if (record.billed === true) billed.add(record);
+  const residential = [...billed].filter(
+    (record) => record.residentialCharged === true,
+  ).length;
+  const accounting = apifyAccounting(run, billed.size, residential);
   return {
     original: original?.answer,
     followup: followup?.answer,
-    units: run.chargedEventCounts?.answer ?? billed.size,
-    chargeUsd: run.usageTotalUsd ?? null,
+    ...(accounting.pending ? { receipt } : {}),
+    ...accounting,
   };
 }
 

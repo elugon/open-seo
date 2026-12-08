@@ -22,7 +22,6 @@ export const FILE_METADATA_HEADER = "x-file-metadata";
 
 // Tables a move never carries.
 export const EXCLUDED_TABLES = new Set([
-  "ai_followup_operations",
   "d1_migrations",
   // Sent with `begin` instead, to match each person to a Gateway member.
   "user",
@@ -55,6 +54,21 @@ export const EXCLUDED_TABLES = new Set([
   "every_app_transfers",
   "every_app_transfer_users",
 ]);
+
+// Keep historical usage, including unknown costs, without moving the means
+// to poll a provider or continue a conversation using the source account.
+const followupUsageColumns = new Set([
+  "observation_id",
+  "step",
+  "started_at",
+  "finalized_at",
+  "units",
+  "charge_micros",
+]);
+
+export function isMovableColumn(table: string, column: string): boolean {
+  return table !== "ai_followup_operations" || followupUsageColumns.has(column);
+}
 
 const transferUserSchema = z.object({
   id: z.string().min(1),

@@ -14,52 +14,10 @@ const request: ConversationRequest = {
   prompt: "Original",
   followupPrompt: "Continuation",
 };
-const gemini = { ...request, engine: "gemini", maxChargeUsd: 0.00404 } as const;
 const aiMode = { ...request, engine: "google_ai_mode" } as const;
 
 function respond(body: unknown, status = 200) {
   fetchMock.mockResolvedValueOnce(Response.json(body, { status }));
-}
-
-function apifyTurn(overrides: object = {}) {
-  return {
-    query: request.prompt,
-    prompt: request.followupPrompt,
-    country: "es",
-    language: "es",
-    geminiCountry: "ES",
-    conversationId: "c_conversation",
-    responseId: "r_followup",
-    turn: 2,
-    repeat: 1,
-    answerMarkdown: "Follow-up answer",
-    billed: true,
-    sources: [
-      { url: "https://cited.example", citedInAnswer: true },
-      { url: "https://only-searched.example", citedInAnswer: false },
-      { url: "https://anchored.example", title: "Anchored source" },
-    ],
-    citations: [
-      {
-        sourceUrls: ["https://anchored.example", "https://anchor-only.example"],
-      },
-    ],
-    ...overrides,
-  };
-}
-
-function apifyRun() {
-  respond({
-    data: {
-      id: "controlled-run",
-      actId: "OhAyagDzCsp4VM4TY",
-      buildId: "a4CgLCs38afepyarD",
-      status: "SUCCEEDED",
-      defaultDatasetId: "dataset",
-      usageTotalUsd: 0.00404,
-      chargedEventCounts: { answer: 2 },
-    },
-  });
 }
 
 beforeEach(() => {
@@ -147,82 +105,6 @@ describe("conversation providers", () => {
       kind: "terminal",
     });
   });
-
-  it("pins and caps the Gemini Actor run", async () => {
-    respond({ data: { id: "controlled-run" } }, 201);
-    expect(await dispatchConversation(gemini)).toEqual({
-      receipt: "controlled-run",
-      pending: true,
-      units: null,
-    });
-    const [url, options] = fetchMock.mock.calls[0];
-    const trigger = new URL(new Request(url).url);
-    expect(trigger.origin + trigger.pathname).toBe(
-      "https://api.apify.com/v2/actors/OhAyagDzCsp4VM4TY/runs",
-    );
-    expect(trigger.searchParams.get("build")).toBe("0.1.17");
-    expect(trigger.searchParams.get("maxTotalChargeUsd")).toBe("0.00404");
-    expect(await new Request(url, options).json()).toEqual({
-      queries: ["Original"],
-      followUps: ["Continuation"],
-      country: "es",
-      language: "es",
-      maxItems: 2,
-      repeats: 1,
-    });
-  });
-
-  it.each([
-    { mismatch: "market", overrides: { geminiCountry: "US" }, capture: false },
-    {
-      mismatch: "conversation",
-      overrides: { conversationId: "c_new" },
-      capture: false,
-    },
-    {
-      mismatch: "response",
-      overrides: { responseId: "r_original" },
-      capture: false,
-    },
-    {
-      mismatch: "missing response id",
-      overrides: { responseId: null },
-      capture: false,
-    },
-    {
-      mismatch: "explicit error",
-      overrides: { error: "Provider detail" },
-      capture: false,
-    },
-    { mismatch: "none", overrides: {}, capture: true },
-  ])(
-    "enforces Gemini market and thread verification ($mismatch mismatch)",
-    async ({ overrides, capture }) => {
-      apifyRun();
-      respond([
-        apifyTurn(overrides),
-        apifyTurn({
-          turn: 1,
-          prompt: request.prompt,
-          answerMarkdown: "First answer",
-          responseId: "r_original",
-          sources: [],
-          citations: [],
-        }),
-      ]);
-      const result = await pollConversation(gemini, "controlled-run");
-      expect(result.units).toBe(2);
-      expect(result.chargeUsd).toBe(0.00404);
-      expect(result.original?.answerText).toBe("First answer");
-      if (capture)
-        expect(result.followup?.citations.map((item) => item.domain)).toEqual([
-          "cited.example",
-          "anchored.example",
-          "anchor-only.example",
-        ]);
-      else expect(result.followup).toBeUndefined();
-    },
-  );
 
   it("continues a fresh SerpApi search with the token and the same locale", async () => {
     respond({

@@ -29,7 +29,9 @@ export const aiRunOutput = z.looseObject({
   createdAt: text,
   completedAt: nullableText,
   pollAfterSeconds: count,
-  followups: coverage.optional(),
+  followups: coverage
+    .extend({ unavailable: count, unconfirmed: count })
+    .optional(),
   usage: z
     .array(
       z.looseObject({

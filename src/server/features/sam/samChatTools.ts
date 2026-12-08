@@ -83,7 +83,11 @@ import {
 import { whoamiTool } from "@/server/mcp/tools/whoami";
 import { explorePromptTool } from "@/server/mcp/tools/explore-prompt";
 import { scrapeTools } from "@/server/features/sam/samScrapeTools";
-import { capToolOutput } from "@/server/features/sam/samToolOutput";
+import {
+  capToolOutput,
+  SAM_TOOL_SUMMARY_HEAD_CHARS,
+  SAM_TOOL_SUMMARY_SUFFIX,
+} from "@/server/features/sam/samToolOutput";
 import openSeoFactSheet from "@/server/features/sam/openseo-fact-sheet.md?raw";
 
 // Shape of the MCP tool objects exported from src/server/mcp/tools/*. SAM reuses
@@ -104,8 +108,6 @@ type McpToolDefinition<Shape extends ZodRawShape> = {
 // survives — the title line and any caveat, not a second copy of every row.
 // A tool result is re-sent on every step of its turn and persisted in the
 // transcript, so the duplicate would cost twice everywhere.
-const SUMMARY_HEAD_CHARS = 300;
-
 export function toModelOutput(result: CallToolResult): {
   summary: string;
   data?: CallToolResult["structuredContent"];
@@ -123,8 +125,8 @@ export function toModelOutput(result: CallToolResult): {
     data != null && Object.keys(data).some((key) => key !== "meta");
   if (!dataHasRows) return data ? { summary: text, data } : { summary: text };
   const summary =
-    text.length > SUMMARY_HEAD_CHARS
-      ? `${text.slice(0, SUMMARY_HEAD_CHARS)}… (full rows in data)`
+    text.length > SAM_TOOL_SUMMARY_HEAD_CHARS
+      ? `${text.slice(0, SAM_TOOL_SUMMARY_HEAD_CHARS)}${SAM_TOOL_SUMMARY_SUFFIX}`
       : text;
   return { summary, data };
 }

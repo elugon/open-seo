@@ -25,6 +25,7 @@ import {
 import type { ObservationWithPrompt } from "../repositories/AiVisibilityRepository";
 import { markdownToText } from "../providers/dataforseoEvidence";
 import { AiVisibilityError, publicAiAnswerError } from "./aiVisibilityErrors";
+import { pageAiAnswer } from "./aiVisibilityAnswerPage";
 import {
   getConversationDetails,
   addConversationProgress,
@@ -214,14 +215,9 @@ export async function loadAiPageResults(input: AiPageResultsInput) {
   };
 }
 
-const ANSWER_LIMIT = 24_000;
-// Conversational payloads can contain three strings. Keep each below SAM's
-// per-string trimming limit so its cursor advances through the actual text.
-const CONVERSATION_ANSWER_LIMIT = 8_000;
-
 export async function loadAiAnswer(
   input: { projectId: string; observationId: string; cursor?: string | null },
-  { full = false } = {},
+  { full = false, maxPageChars = Infinity } = {},
 ): Promise<AiAnswer> {
   const observation = await repo.getObservation(input.observationId);
   const run = observation
@@ -237,11 +233,13 @@ export async function loadAiAnswer(
     repo.getEvidence(ids),
     getConversationDetails(ids),
   ]);
-  return answerView(observation, run, evidence, {
-    full,
-    offset: Number(input.cursor ?? 0),
-    followup: followups.get(observation.id),
-  });
+  const answer = answerView(
+    observation,
+    run,
+    evidence,
+    followups.get(observation.id),
+  );
+  return full ? answer : pageAiAnswer(answer, input.cursor, maxPageChars);
 }
 
 /** Every answer of one run in full, from a single result-set read. */
@@ -265,7 +263,7 @@ export async function loadAiFullAnswers(input: AiResultsInput) {
             sources: sources[observation.id] ?? [],
             matches: matches[observation.id] ?? [],
           },
-          { full: true, followup: followups.get(observation.id) },
+          followups.get(observation.id),
         ),
       )
     : [];
@@ -276,37 +274,18 @@ function answerView(
   observation: ObservationWithPrompt,
   run: RunRow,
   evidence: Evidence,
-  {
-    full,
-    offset = 0,
-    followup,
-  }: { full: boolean; offset?: number; followup?: AiFollowup },
+  followup?: AiFollowup,
 ): AiAnswer {
   const row = rowsFor([observation], evidence)[0];
   if (followup) row.followupStatus = followup.status;
   const markdown = observation.answerMarkdown;
   const answerText = markdown ? markdownToText(markdown) : null;
-  const start = full ? 0 : offset;
-  const end = full
-    ? Infinity
-    : start + (followup ? CONVERSATION_ANSWER_LIMIT : ANSWER_LIMIT);
-  const retainedLength = Math.max(
-    markdown?.length ?? 0,
-    answerText?.length ?? 0,
-    followup?.answerMarkdown?.length ?? 0,
-  );
-  const truncated = end < retainedLength;
   return {
     observation: row,
-    answerText: answerText?.slice(start, end) ?? null,
-    answerMarkdown: markdown?.slice(start, end) ?? null,
-    ...(followup && {
-      followup: {
-        ...followup,
-        answerMarkdown: followup.answerMarkdown?.slice(start, end) ?? null,
-      },
-    }),
-    nextCursor: truncated ? String(end) : null,
+    answerText,
+    answerMarkdown: markdown,
+    ...(followup && { followup }),
+    nextCursor: null,
     sources: evidence.sources.map(({ url, domain, title, position }) => ({
       url,
       domain,
@@ -319,17 +298,12 @@ function answerView(
           .filter((b) => b.mentioned)
           .map((b) => ({
             domain: b.domain,
-            spans: aiMentionSpans(answerText, aiBrandNames(b))
-              .filter((span) => span.start >= start && span.end <= end)
-              .map((span) => ({
-                start: span.start - start,
-                end: span.end - start,
-              })),
+            spans: aiMentionSpans(answerText, aiBrandNames(b)),
           }))
       : [],
     requestedLocationCode: run.locationCode,
     requestedLanguageCode: run.languageCode,
-    truncated,
+    truncated: false,
   };
 }
 

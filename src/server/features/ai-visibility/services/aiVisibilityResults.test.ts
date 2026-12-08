@@ -1,3 +1,7 @@
+import {
+  capToolOutput,
+  samAnswerPageBudget,
+} from "@/server/features/sam/samToolOutput";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AiVisibilityRepository as repo } from "../repositories/AiVisibilityRepository";
 import type { RunRow } from "../repositories/AiVisibilityRepository";
@@ -109,6 +113,19 @@ async function seedRun(
   return runId;
 }
 
+async function seedFollowup(observationId: string, markdown: string | null) {
+  await testDb.client.execute({
+    sql: "UPDATE ai_observations SET methodology = 'brightdata' WHERE id = ?",
+    args: [observationId],
+  });
+  await testDb.client.execute({
+    sql: `INSERT INTO ai_followups
+          (observation_id, prompt, version, brand_name, brand_domain, price_micros, status, answer_markdown)
+          VALUES (?, 'What would you say about OpenSEO?', 1, 'OpenSEO', 'openseo.so', 100, ?, ?)`,
+    args: [observationId, markdown ? "completed" : "pending", markdown],
+  });
+}
+
 const query = { projectId, branded: "all" as const, limit: 25 };
 
 beforeEach(() => testDb.seedProject());
@@ -119,16 +136,7 @@ describe("AI visibility results", () => {
     const observationId = `${runId}:prompt-0`;
     const followupPrompt = "What would you say about OpenSEO?";
     const followupMarkdown = `${"Follow-up evidence. ".repeat(1_275)}End.`;
-    await testDb.client.execute({
-      sql: "UPDATE ai_observations SET methodology = 'brightdata' WHERE id = ?",
-      args: [observationId],
-    });
-    await testDb.client.execute({
-      sql: `INSERT INTO ai_followups
-            (observation_id, prompt, version, brand_name, brand_domain, price_micros, status, answer_markdown)
-            VALUES (?, ?, 1, 'OpenSEO', 'openseo.so', 100, 'completed', ?)`,
-      args: [observationId, followupPrompt, followupMarkdown],
-    });
+    await seedFollowup(observationId, followupMarkdown);
     await testDb.client.execute({
       sql: `INSERT INTO ai_followup_sources (id, observation_id, url, domain, position)
             VALUES ('source', ?, 'https://openseo.so/', 'openseo.so', 1)`,
@@ -176,6 +184,52 @@ describe("AI visibility results", () => {
     expect(csv).toContain(
       `"${followupPrompt}","","https://openseo.so/","${followupMarkdown}"`,
     );
+  });
+
+  it("keeps escape-heavy answer pages intact after SAM serializes them", async () => {
+    const markdown = '"\n'.repeat(15_000);
+    const runId = await seedRun("baseline", [{ markdown }]);
+    const observationId = `${runId}:prompt-0`;
+    await seedFollowup(observationId, markdown);
+
+    let cursor: string | null | undefined;
+    let retained = "";
+    const meta = { projectId };
+    for (let pages = 0; pages < 12; pages++) {
+      const page = await loadAiAnswer(
+        { projectId, observationId, cursor },
+        { maxPageChars: samAnswerPageBudget(meta) },
+      );
+      const output = {
+        summary: "x".repeat(300),
+        data: { status: "success", data: page, meta },
+      };
+      expect(capToolOutput(output)).toBe(output);
+      retained += page.followup?.answerMarkdown ?? "";
+      cursor = page.nextCursor;
+      if (!cursor) break;
+    }
+    expect(cursor).toBeNull();
+    expect(retained).toBe(markdown);
+  });
+
+  it("rejects a cursor when a pending follow-up appears between pages", async () => {
+    const runId = await seedRun("baseline", [{ markdown: "x".repeat(30_000) }]);
+    const observationId = `${runId}:prompt-0`;
+    await seedFollowup(observationId, null);
+    const first = await loadAiAnswer({ projectId, observationId });
+    expect(first.nextCursor).toBeTruthy();
+
+    await testDb.client.execute({
+      sql: "UPDATE ai_followups SET status = 'completed', answer_markdown = 'New follow-up.' WHERE observation_id = ?",
+      args: [observationId],
+    });
+
+    await expect(
+      loadAiAnswer({ projectId, observationId, cursor: first.nextCursor }),
+    ).rejects.toMatchObject({ reason: "ANSWER_CURSOR_STALE" });
+    const restarted = await loadAiAnswer({ projectId, observationId });
+    expect(restarted.followup?.answerMarkdown).toBe("New follow-up.");
   });
 
   it("rates brands over answered collections only; empty and failed ones are coverage", async () => {
@@ -302,18 +356,18 @@ describe("AI visibility results", () => {
     ]);
   });
 
-  it("works out where each mentioned brand appears in the open answer", async () => {
+  it("retains page-relative spans when a mention crosses an answer page", async () => {
     const runId = await seedRun("baseline", [
-      { markdown: "Use **OpenSEO**.", mentioned: ["OpenSEO"] },
+      {
+        markdown: `${"a ".repeat(11_998)}**OpenSEO**.`,
+        mentioned: ["OpenSEO"],
+      },
     ]);
-    const answer = await loadAiAnswer({
-      projectId,
-      observationId: `${runId}:prompt-0`,
-    });
-    expect(answer.answerText).toBe("Use OpenSEO.");
-    expect(answer.mentions).toEqual([
-      { domain: "openseo.so", spans: [{ start: 4, end: 11 }] },
-    ]);
+    const input = { projectId, observationId: `${runId}:prompt-0` };
+    const first = await loadAiAnswer(input);
+    const second = await loadAiAnswer({ ...input, cursor: first.nextCursor });
+    expect(first.mentions[0]?.spans).toEqual([{ start: 23_996, end: 24_000 }]);
+    expect(second.mentions[0]?.spans).toEqual([{ start: 0, end: 3 }]);
   });
 });
 

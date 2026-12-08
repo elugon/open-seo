@@ -158,6 +158,8 @@ export interface AiRun {
     pending: number;
     completed: number;
     failed: number;
+    unavailable: number;
+    unconfirmed: number;
   };
   usage?: AiRunProviderUsage[];
   id: string;

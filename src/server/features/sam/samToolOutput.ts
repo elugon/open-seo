@@ -6,7 +6,23 @@
 // say what was dropped, so the model narrows the request instead of guessing.
 // The MCP server hands external clients the full payload; only SAM is capped.
 
+export const SAM_TOOL_SUMMARY_HEAD_CHARS = 300;
+export const SAM_TOOL_SUMMARY_SUFFIX = "… (full rows in data)";
 const SAM_MAX_TOOL_OUTPUT_CHARS = 32_000;
+
+/** Allow for every summary character taking six JSON code units when escaped. */
+export function samAnswerPageBudget(meta: Record<string, unknown>) {
+  const envelope = JSON.stringify({
+    summary: SAM_TOOL_SUMMARY_SUFFIX,
+    data: { status: "success", data: null, meta },
+  });
+  return (
+    SAM_MAX_TOOL_OUTPUT_CHARS -
+    envelope.length +
+    4 -
+    6 * SAM_TOOL_SUMMARY_HEAD_CHARS
+  );
+}
 // A single long string (a scraped page) never gets more than this share.
 const MAX_STRING_CHARS = 8_000;
 const MIN_STRING_CHARS = 500;

@@ -60,7 +60,14 @@ const run = {
   createdAt: "2026-09-05T00:00:00Z",
   completedAt: null,
   pollAfterSeconds: 30,
-  followups: { expected: 2, completed: 1, failed: 0, pending: 1 },
+  followups: {
+    expected: 2,
+    completed: 1,
+    failed: 0,
+    pending: 1,
+    unavailable: 0,
+    unconfirmed: 0,
+  },
 };
 beforeEach(() => {
   vi.clearAllMocks();
@@ -197,6 +204,27 @@ describe("AI visibility assistant tools", () => {
       args,
       expect.objectContaining({ organizationId: "org_123", projectId }),
     );
+  });
+  it("gives the correct recovery tool for manual and scheduled cost ceilings", async () => {
+    const overBudget = new AiVisibilityError(
+      "COST_LIMIT_EXCEEDED",
+      "The check exceeds the approved cost.",
+    );
+    mocks.service.runCheck.mockRejectedValueOnce(overBudget);
+    mocks.service.setSchedule.mockRejectedValueOnce(overBudget);
+    const manual = await definitions.runAiVisibilityCheckTool.handler(
+      { projectId, maxCostUsd: 1 },
+      context,
+    );
+    const scheduled = await definitions.setAiVisibilityScheduleTool.handler(
+      { projectId, enabled: true },
+      context,
+    );
+    expect(textContent(manual)).toContain("runNowCostUsd as maxCostUsd");
+    expect(textContent(scheduled)).toContain(
+      "followupsMaxCostUsd with save_ai_visibility_tracker",
+    );
+    expect(textContent(scheduled)).not.toContain("as maxCostUsd");
   });
   it("returns actionable typed conflicts with their run ID without retrying", async () => {
     mocks.service.runCheck.mockRejectedValue(

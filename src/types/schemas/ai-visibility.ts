@@ -177,8 +177,11 @@ export const aiTrendSchema = aiProjectSchema.extend({
 export const aiAnswerSchema = aiProjectSchema.extend({
   cursor: z
     .string()
-    .regex(/^\d{1,7}$/)
-    .optional(),
+    .regex(/^\d{1,7}(?:\.[0-9a-f]{64})?$/)
+    .optional()
+    .describe(
+      "Omit for the first page. Pass the returned nextCursor unchanged for the next page.",
+    ),
   observationId: z.string().uuid(),
 });
 export const aiExportSchema = aiResultsSchema.extend({

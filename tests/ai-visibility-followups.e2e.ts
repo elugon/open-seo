@@ -194,7 +194,14 @@ test("MCP reports diagnostic status and usage separately from original answers",
   expect(run.structuredContent).toMatchObject({
     data: {
       completed: 3,
-      followups: { expected: 3, completed: 2, failed: 1, pending: 0 },
+      followups: {
+        expected: 3,
+        completed: 2,
+        failed: 0,
+        pending: 0,
+        unavailable: 1,
+        unconfirmed: 0,
+      },
       usage: expect.arrayContaining(
         engines.map(({ engine, provider, units }) =>
           expect.objectContaining({
@@ -224,6 +231,33 @@ test("MCP reports diagnostic status and usage separately from original answers",
   });
   const sources = await ownerCall("get_ai_visibility_sources", { runId });
   expect(sources.structuredContent).toMatchObject({ data: { rows: [] } });
+});
+
+test("the tracker displays a finished run's explanations and usage on first load", async ({
+  browser,
+  baseURL,
+}) => {
+  const context = await browser.newContext({
+    baseURL,
+    storageState: await owner.api.storageState(),
+  });
+  try {
+    const page = await context.newPage();
+    await page.goto(`/p/${projectId}/ai-visibility`);
+    await page
+      .getByRole("dialog", { name: "One quick setup step" })
+      .getByRole("button", { name: "Dismiss" })
+      .click();
+    await expect(
+      page.getByText("AI explanations · 2 of 3 collected · 1 unavailable"),
+    ).toBeVisible();
+    await page.getByText("Provider usage", { exact: true }).click();
+    await expect(
+      page.getByText("2 of 2 estimated answers confirmed"),
+    ).toBeVisible();
+  } finally {
+    await context.close();
+  }
 });
 
 test("authenticated prompt page displays the same two turns and citations as MCP", async ({

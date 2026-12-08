@@ -44,6 +44,10 @@ export function RunStatusLine({
           collected
           {followups.pending > 0 && ` · ${followups.pending} pending`}
           {followups.failed > 0 && ` · ${followups.failed} failed`}
+          {followups.unavailable > 0 &&
+            ` · ${followups.unavailable} unavailable`}
+          {followups.unconfirmed > 0 &&
+            ` · ${followups.unconfirmed} unconfirmed`}
         </p>
       )}
       {!!run?.usage?.length && (

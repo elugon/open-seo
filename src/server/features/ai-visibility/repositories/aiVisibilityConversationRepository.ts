@@ -147,18 +147,18 @@ async function updateOperation(
 async function saveFollowup(
   id: string,
   patch: Partial<Followup>,
-  sources: AiSource[] = [],
+  sources?: AiSource[],
   operation?: { step: number; patch: Partial<Operation> },
 ) {
   await runBatch((tx) => [
-    ...(patch.status === "completed"
+    ...(sources
       ? [
           tx
             .delete(aiFollowupSources)
             .where(eq(aiFollowupSources.observationId, id)),
         ]
       : []),
-    ...chunk(sources, 16).map((batch) =>
+    ...chunk(sources ?? [], 16).map((batch) =>
       tx.insert(aiFollowupSources).values(
         batch.map((source) => ({
           ...source,

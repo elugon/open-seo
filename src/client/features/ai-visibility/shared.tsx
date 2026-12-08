@@ -122,8 +122,9 @@ export function useAiRunProgress(projectId: string, initialRun: AiRun | null) {
     queryKey: [...aiVisibilityKey(projectId), "run", runId],
     queryFn: () => getAiVisibilityRun({ data: { projectId, runId: runId! } }),
     enabled: Boolean(runId),
-    initialData: initialRun ?? undefined,
-    // A finished run never changes, so only an unfinished one is read again.
+    // The tracker can supply a run summary; fetch the full run once before
+    // treating a finished response as fresh.
+    placeholderData: initialRun ?? undefined,
     staleTime: (current) => (isRunPending(current.state.data) ? 0 : Infinity),
     refetchInterval: (current) => {
       const run = current.state.data;

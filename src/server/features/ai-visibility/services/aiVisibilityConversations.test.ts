@@ -71,6 +71,7 @@ beforeEach(async () => {
     status: async () => ({ status: "running" }),
   });
   providerEnv.mockImplementation(async (name) => {
+    if (name === "AUTH_MODE") return "local_noauth";
     if (name === "AI_FOLLOWUP_MARKETS") return "ES:es";
     if (name.includes("RESIDENTIAL")) return "0.0018";
     if (name.includes("BRIGHTDATA") && name.includes("USD")) return "0.0015";
@@ -201,6 +202,58 @@ it("preserves the original answer when a continuation has an unknown outcome and
   });
 });
 
+it("keeps Apify evidence visible while waiting for the actor to confirm the charge", async () => {
+  const { run, rows } = await start();
+  const id = rows.find((row) => row.engine === "gemini")!.id;
+  poll.mockResolvedValueOnce({
+    original: answer,
+    followup: explanation,
+    units: null,
+    pending: true,
+  });
+  poll.mockResolvedValueOnce({ units: 2, chargeUsd: 0.003 });
+
+  await collectAiConversationBatch(run.id, [id]);
+  await collectAiConversationBatch(run.id, [id]);
+  expect(await loadAiAnswer({ projectId, observationId: id })).toMatchObject({
+    answerMarkdown: answer.answerMarkdown,
+    followup: {
+      status: "pending",
+      answerMarkdown: explanation.answerMarkdown,
+      sources: [{ url: "https://openseo.so/examples" }],
+    },
+  });
+  expect(
+    (await getRunConversationCosts(run.id))?.usage.find(
+      ({ provider }) => provider === "apify",
+    ),
+  ).toMatchObject({
+    confirmedUnits: 0,
+    unknownOperations: 1,
+    confirmedChargeUsd: null,
+  });
+
+  await collectAiConversationBatch(run.id, [id]);
+  expect(await loadAiAnswer({ projectId, observationId: id })).toMatchObject({
+    answerMarkdown: answer.answerMarkdown,
+    followup: {
+      status: "completed",
+      answerMarkdown: explanation.answerMarkdown,
+      sources: [{ url: "https://openseo.so/examples" }],
+    },
+  });
+  expect(
+    (await getRunConversationCosts(run.id))?.usage.find(
+      ({ provider }) => provider === "apify",
+    ),
+  ).toMatchObject({
+    confirmedUnits: 2,
+    unknownOperations: 0,
+    confirmedChargeUsd: 0.003,
+  });
+  expect(dispatch).toHaveBeenCalledTimes(1);
+});
+
 it("revalidates the quote before a new paid check when pricing or availability changes", async () => {
   const { quote } = await start();
   providerEnv.mockResolvedValue("ES:es");
@@ -258,6 +311,13 @@ it("expires unresolved receipts without rewriting completed explanations", async
     },
   });
   expect(await getRunConversationCosts(run.id)).toMatchObject({
-    followups: { expected: 3, pending: 0, completed: 1, failed: 2 },
+    followups: {
+      expected: 3,
+      pending: 0,
+      completed: 1,
+      failed: 0,
+      unavailable: 0,
+      unconfirmed: 2,
+    },
   });
 });

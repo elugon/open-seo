@@ -56,16 +56,19 @@ export async function getRunConversationCosts(runId: string) {
       chargeIncomplete: boolean;
     }
   >();
-  const followups = {
+  const followups: NonNullable<AiRun["followups"]> = {
     expected: captures.length,
     pending: 0,
     completed: 0,
     failed: 0,
+    unavailable: 0,
+    unconfirmed: 0,
   };
   for (const { row, engine, methodology: provider } of captures) {
-    if (row.status === "pending") followups.pending++;
-    else if (row.status === "completed") followups.completed++;
-    else followups.failed++;
+    const status =
+      row.status === "reconciliation_required" ? "unconfirmed" : row.status;
+    followups[status]++;
+
     if (!provider || !supportsFollowup(engine)) continue;
     const { unit, units } = followupProviders[engine];
     const summary = usage.get(provider) ?? {

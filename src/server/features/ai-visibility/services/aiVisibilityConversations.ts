@@ -64,11 +64,43 @@ async function collectOperation(
   }
 }
 
+async function saveOriginalEvidence(
+  id: string,
+  previousMarkdown: string | null,
+  answer: ConversationReply["original"],
+  brand: { brandName: string; brandDomain: string },
+  competitors: AiBrand[],
+) {
+  if (!answer || previousMarkdown) return;
+  await saveAiAnswer(id, answer, [
+    { own: true, name: brand.brandName, domain: brand.brandDomain },
+    ...competitors.filter(
+      (item) => !item.own && item.domain !== brand.brandDomain,
+    ),
+  ]);
+}
+
+async function savePendingExplanation(
+  id: string,
+  previousMarkdown: string | null,
+  answer: ConversationReply["followup"],
+) {
+  if (previousMarkdown || !answer?.answerMarkdown) return;
+  await conversations.saveFollowup(
+    id,
+    {
+      answerMarkdown: answer.answerMarkdown,
+      collectedAt: answer.collectedAt ?? new Date().toISOString(),
+    },
+    answer.citations,
+  );
+}
+
 async function saveConversationReply(
   id: string,
   step: number,
   split: boolean,
-  originalAvailable: boolean,
+  retained: { original: string | null; explanation: string | null },
   reply: ConversationReply,
 ) {
   const canContinue =
@@ -86,12 +118,10 @@ async function saveConversationReply(
     await conversations.updateOperation(id, step, accounting);
     return true;
   }
-  const answered = !!(
-    reply.original?.answerMarkdown ||
-    (step === 2 && originalAvailable)
-  );
-  const second = reply.followup;
-  const completed = answered && !!second?.answerMarkdown;
+  const answered = !!retained.original || !!reply.original?.answerMarkdown;
+  const second =
+    answered && reply.followup?.answerMarkdown ? reply.followup : undefined;
+  const completed = answered && (!!retained.explanation || !!second);
   // Save the explanation and its accounting together. A replay with a
   // receipt can recover both texts if the worker stops before this batch.
   await conversations.saveFollowup(
@@ -103,12 +133,12 @@ async function saveConversationReply(
         : answered
           ? "The provider did not return the explanation."
           : "The provider did not return an initial answer.",
-      answerMarkdown: completed ? second?.answerMarkdown : null,
-      collectedAt: completed
-        ? (second?.collectedAt ?? new Date().toISOString())
-        : null,
+      ...(second && {
+        answerMarkdown: second.answerMarkdown,
+        collectedAt: second.collectedAt ?? new Date().toISOString(),
+      }),
     },
-    completed ? second?.citations : [],
+    second?.citations,
     { step, patch: accounting },
   );
   return false;
@@ -216,21 +246,25 @@ async function collectOne(
   if (!reply) return retry ?? false;
   if (reply.receipt)
     await conversations.updateOperation(id, step, { receipt: reply.receipt });
-  if (reply.original) {
-    const originalBrands = brands.filter(
-      (brand) => !brand.own && brand.domain !== followup.brandDomain,
-    );
-    await saveAiAnswer(id, reply.original, [
-      { own: true, name: followup.brandName, domain: followup.brandDomain },
-      ...originalBrands,
-    ]);
+  await saveOriginalEvidence(
+    id,
+    observation.answerMarkdown,
+    reply.original,
+    followup,
+    brands,
+  );
+  if (reply.pending) {
+    await savePendingExplanation(id, followup.answerMarkdown, reply.followup);
+    return true;
   }
-  if (reply.pending) return true;
   const needsNextTurn = await saveConversationReply(
     id,
     step,
     split,
-    !!observation.answerMarkdown,
+    {
+      original: observation.answerMarkdown,
+      explanation: followup.answerMarkdown,
+    },
     reply,
   );
   return needsNextTurn ? collectOne(runId, id, brands) : false;

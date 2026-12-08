@@ -4,6 +4,7 @@ import { drizzle } from "drizzle-orm/libsql";
 import { sort } from "remeda";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import type * as ReceiverModule from "./EveryAppTransferReceiver";
+import { EveryAppMoveSender } from "./EveryAppMoveSender";
 import { SCHEMA_VERSION } from "./protocol";
 
 // Real in-memory SQLite built from every shipped migration: who each moved
@@ -211,6 +212,114 @@ it("refuses excluded tables in any case", async () => {
 
   expect(response.status).toBe(400);
   expect(await rows("SELECT id FROM member")).toEqual([]);
+});
+
+it("clears the self-hosted follow-up approval and spend cap when moving a tracker", async () => {
+  const send = await startMove();
+  const response = await send({
+    command: "rows",
+    table: "ai_trackers",
+    columns: [
+      "id",
+      "project_id",
+      "created_at",
+      "followups_enabled",
+      "followups_max_cost_micros",
+    ],
+    rows: [["tracker", "own-default", "2026-01-01", 1, 15000]],
+  });
+  expect(response.status).toBe(200);
+  expect(
+    await rows(
+      "SELECT followups_enabled, followups_max_cost_micros FROM ai_trackers",
+    ),
+  ).toEqual([{ followups_enabled: 0, followups_max_cost_micros: null }]);
+});
+
+it("moves historical usage without provider handles and leaves unfinished work for reconciliation", async () => {
+  const send = await startMove();
+  await client.executeMultiple(`
+    INSERT INTO ai_trackers (id, project_id, created_at) VALUES ('tracker', 'own-default', '2026-01-01');
+    INSERT INTO ai_prompts (id, tracker_id, text, topic, created_at) VALUES ('prompt', 'tracker', 'Question', 'Topic', '2026-01-01');
+    INSERT INTO ai_runs (id, tracker_id, project_id, trigger, location_code, language_code, created_at) VALUES ('run', 'tracker', 'own-default', 'manual', 2724, 'es', '2026-01-01');
+    INSERT INTO ai_observations (id, run_id, prompt_id, engine, branded)
+    VALUES ('gemini', 'run', 'prompt', 'gemini', 0), ('google', 'run', 'prompt', 'google_ai_mode', 0);
+  `);
+  const followup = await send({
+    command: "rows",
+    table: "ai_followups",
+    columns: [
+      "observation_id",
+      "prompt",
+      "version",
+      "brand_name",
+      "brand_domain",
+      "price_micros",
+      "status",
+    ],
+    rows: [
+      ["gemini", "Why?", 1, "Acme", "acme.test", 5000, "completed"],
+      ["google", "Why?", 1, "Acme", "acme.test", 5000, "pending"],
+    ],
+  });
+  expect(followup.status).toBe(200);
+
+  const table = "ai_followup_operations";
+  await client.executeMultiple(`
+    INSERT INTO ai_followup_operations (observation_id, step, receipt, continuation_token, started_at, finalized_at, units, charge_micros)
+    VALUES ('gemini', 1, 'source-receipt', NULL, '2026-01-01', '2026-01-01', 2, 10000),
+           ('google', 1, NULL, 'source-token', '2026-01-01', NULL, NULL, NULL);
+  `);
+  const fetch = vi
+    .spyOn(globalThis, "fetch")
+    .mockResolvedValue(Response.json({ ok: true }));
+  try {
+    // An IP literal makes the sender's URL check independent of DNS.
+    await EveryAppMoveSender.sendRows(
+      `https://1.1.1.1#${"a".repeat(43)}`,
+      table,
+      0,
+    );
+    const body = await new Request(...fetch.mock.calls[0]).text();
+    expect(body).not.toMatch(/receipt|continuation_token|source-token/);
+    // Reuse the migrated database with the receiver's operation table empty.
+    await client.execute("DELETE FROM ai_followup_operations");
+    expect((await send(JSON.parse(body))).status).toBe(200);
+  } finally {
+    fetch.mockRestore();
+  }
+  for (const privateColumn of ["receipt", "continuation_token"]) {
+    const refused = await send({
+      command: "rows",
+      table,
+      columns: ["observation_id", "step", "started_at", privateColumn],
+      rows: [["google", 2, "2026-01-01", "private"]],
+    });
+    expect(refused.status).toBe(400);
+  }
+  expect(
+    await rows(
+      "SELECT observation_id, units, charge_micros, receipt, continuation_token FROM ai_followup_operations ORDER BY observation_id",
+    ),
+  ).toEqual([
+    {
+      observation_id: "gemini",
+      units: 2,
+      charge_micros: 10000,
+      receipt: null,
+      continuation_token: null,
+    },
+    {
+      observation_id: "google",
+      units: null,
+      charge_micros: null,
+      receipt: null,
+      continuation_token: null,
+    },
+  ]);
+  expect(
+    await rows("SELECT status FROM ai_followups ORDER BY observation_id"),
+  ).toEqual([{ status: "completed" }, { status: "reconciliation_required" }]);
 });
 
 it("pauses scheduled work only while a move sent something in the last hour", async () => {
