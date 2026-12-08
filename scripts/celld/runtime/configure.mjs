@@ -49,6 +49,14 @@ await cp("/opt/openseo", `${root}/app`, { recursive: true });
 const config = JSON.parse(await readFile(`${root}/app/wrangler.json`, "utf8"));
 const allowed = [
   "DATAFORSEO_API_KEY",
+  "AI_FOLLOWUP_MARKETS",
+  "AI_FOLLOWUP_BRIGHTDATA_API_KEY",
+  "AI_FOLLOWUP_APIFY_API_TOKEN",
+  "AI_FOLLOWUP_SERPAPI_API_KEY",
+  "AI_FOLLOWUP_BRIGHTDATA_USD_PER_RECORD",
+  "AI_FOLLOWUP_APIFY_USD_PER_ANSWER",
+  "AI_FOLLOWUP_APIFY_RESIDENTIAL_USD_PER_ANSWER",
+  "AI_FOLLOWUP_SERPAPI_USD_PER_SEARCH",
   "TREG_API_TOKEN",
   "CONTEXT_API_KEY",
   "OPENROUTER_API_KEY",

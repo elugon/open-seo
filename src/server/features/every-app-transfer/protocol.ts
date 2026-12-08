@@ -22,6 +22,7 @@ export const FILE_METADATA_HEADER = "x-file-metadata";
 
 // Tables a move never carries.
 export const EXCLUDED_TABLES = new Set([
+  "ai_followup_operations",
   "d1_migrations",
   // Sent with `begin` instead, to match each person to a Gateway member.
   "user",

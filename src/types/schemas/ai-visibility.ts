@@ -18,6 +18,8 @@ const scheduleIntervalSchema = z
     "How often scheduled tracking runs. Monthly runs on the last day of the month.",
   );
 export const aiTrackerPatchSchema = z.object({
+  followupsEnabled: z.boolean().optional(),
+  followupsMaxCostUsd: z.number().positive().max(100).optional(),
   engines: z
     .array(aiEngineSchema)
     .min(1)
@@ -173,6 +175,10 @@ export const aiTrendSchema = aiProjectSchema.extend({
     ),
 });
 export const aiAnswerSchema = aiProjectSchema.extend({
+  cursor: z
+    .string()
+    .regex(/^\d{1,7}$/)
+    .optional(),
   observationId: z.string().uuid(),
 });
 export const aiExportSchema = aiResultsSchema.extend({

@@ -9,6 +9,7 @@ import { computeNextCheckAt } from "@/shared/rank-tracking";
 import { requireConfiguration } from "./aiVisibilityMutation";
 import { getTracker } from "./aiVisibilityState";
 import { startRun } from "./aiVisibilityRuns";
+import { quoteAiCheck, requireFollowupQuote } from "./aiVisibilityCost";
 import { hasDataforseoAccess } from "@/server/lib/provider-access";
 
 /**
@@ -33,7 +34,13 @@ export async function setSchedule(
       "NO_ACTIVE_PROMPTS",
       "Add active prompts before enabling scheduled tracking.",
     );
-  if (!(await hasDataforseoAccess()))
+  const quote = tracker.followupsEnabled ? await quoteAiCheck(config) : null;
+  if (quote) requireFollowupQuote(quote, tracker.followupsMaxCostMicros);
+  if (
+    (!quote ||
+      quote.providerBreakdown.some((row) => row.provider === "dataforseo")) &&
+    !(await hasDataforseoAccess())
+  )
     throw new AiVisibilityError(
       "PROVIDER_NOT_CONFIGURED",
       "Configure DataForSEO before enabling collection. Setup remains available.",

@@ -1,6 +1,7 @@
 import { Progress } from "@/client/components/ui/progress";
 import { Spinner } from "@/client/components/ui/spinner";
 import type { AiRun, AiTrackerState } from "@/shared/ai-visibility";
+import { followupCostUsd, followupProviderLabel } from "./FollowupCostDetails";
 import { aiDate } from "./shared";
 
 /** Progress while a run collects; otherwise when results last updated. */
@@ -12,26 +13,60 @@ export function RunStatusLine({
   tracker: AiTrackerState["tracker"];
 }) {
   const pending = run?.status === "running" || run?.status === "queued";
-  if (run && pending) {
-    return (
-      <div className="space-y-1.5">
-        <p className="flex items-center gap-2 text-xs text-muted-foreground">
-          <Spinner className="size-3.5" />
-          Collecting {run.completed + run.failed} of {run.expected} answers…
-        </p>
-        <Progress value={run.completed + run.failed} max={run.expected || 1} />
-      </div>
-    );
-  }
+  const followups = run?.followups;
   if (!run && !tracker?.enabled) return null;
   return (
-    <p className="text-xs text-muted-foreground">
-      {[
-        run && `Updated ${aiDate(run.completedAt ?? run.createdAt)}`,
-        tracker?.enabled && `Next run ${aiDate(tracker.nextCheckAt)}`,
-      ]
-        .filter(Boolean)
-        .join(" · ")}
-    </p>
+    <div className="space-y-1.5">
+      {run && pending ? (
+        <>
+          <p className="flex items-center gap-2 text-xs text-muted-foreground">
+            <Spinner className="size-3.5" />
+            Collecting {run.completed + run.failed} of {run.expected} answers…
+          </p>
+          <Progress
+            value={run.completed + run.failed}
+            max={run.expected || 1}
+          />
+        </>
+      ) : (
+        <p className="text-xs text-muted-foreground">
+          {[
+            run && `Updated ${aiDate(run.completedAt ?? run.createdAt)}`,
+            tracker?.enabled && `Next run ${aiDate(tracker.nextCheckAt)}`,
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        </p>
+      )}
+      {!!followups?.expected && (
+        <p className="text-xs text-muted-foreground">
+          AI explanations · {followups.completed} of {followups.expected}{" "}
+          collected
+          {followups.pending > 0 && ` · ${followups.pending} pending`}
+          {followups.failed > 0 && ` · ${followups.failed} failed`}
+        </p>
+      )}
+      {!!run?.usage?.length && (
+        <details className="text-xs text-muted-foreground">
+          <summary className="w-fit cursor-pointer font-medium">
+            Provider usage
+          </summary>
+          <ul className="mt-1 space-y-1">
+            {run.usage.map((usage) => (
+              <li key={`${usage.provider}:${usage.unit}`}>
+                <strong>{followupProviderLabel(usage.provider)}</strong> ·{" "}
+                {usage.confirmedUnits} of {usage.estimatedUnits} estimated{" "}
+                {usage.unit} confirmed
+                {usage.unknownOperations > 0 &&
+                  ` · ${usage.unknownOperations} unconfirmed operations`}
+                {usage.confirmedChargeUsd != null &&
+                  ` · ${followupCostUsd(usage.confirmedChargeUsd)} confirmed charge`}
+                {` · ${followupCostUsd(usage.equivalentUsd)} USD equivalent`}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </div>
   );
 }

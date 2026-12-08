@@ -100,7 +100,38 @@ export function aiBrandLabel(brand: Pick<AiBrand, "name" | "domain" | "own">) {
     ? brand.domain
     : brand.name;
 }
+export const usdMicros = (usd: number) => Math.round(usd * 1_000_000);
+
+export type AiFollowupProvider = "brightdata" | "apify" | "serpapi";
+export type AiFollowupStatus =
+  | "pending"
+  | "completed"
+  | "failed"
+  | "unavailable"
+  | "reconciliation_required";
+export interface AiFollowup {
+  status: AiFollowupStatus;
+  provider: AiFollowupProvider;
+  prompt: string;
+  answerMarkdown: string | null;
+  sources: AiSource[];
+  collectedAt: string | null;
+  error: string | null;
+}
+export interface AiRunProviderUsage {
+  provider: string;
+  unit: string;
+  estimatedUnits: number;
+  estimatedUsd?: number;
+  confirmedUnits: number;
+  unknownOperations: number;
+  equivalentUsd: number;
+  confirmedChargeUsd: number | null;
+}
+
 export interface AiTracker {
+  followupsEnabled?: boolean;
+  followupsMaxCostUsd?: number | null;
   id: string;
   projectId: string;
   enabled: boolean;
@@ -122,6 +153,13 @@ export interface AiCapability {
   modelApi: boolean;
 }
 export interface AiRun {
+  followups?: {
+    expected: number;
+    pending: number;
+    completed: number;
+    failed: number;
+  };
+  usage?: AiRunProviderUsage[];
   id: string;
   status: "queued" | "running" | "completed" | "partial" | "failed";
   trigger: "baseline" | "scheduled" | "manual";
@@ -134,6 +172,11 @@ export interface AiRun {
   pollAfterSeconds: number;
 }
 export interface AiTrackerState {
+  followupAvailability?: {
+    engine: AiEngine;
+    available: boolean;
+    reason: string | null;
+  }[];
   configured: boolean;
   tracker: AiTracker | null;
   /** Topics of unarchived prompts, in name order. */
@@ -165,6 +208,18 @@ export interface AiPromptResearchResult {
   prompts: AiResearchedPrompt[];
 }
 export interface AiCostEstimate {
+  followupCount?: number;
+  followupsReady?: boolean;
+  providerBreakdown?: {
+    engine: AiEngine;
+    provider: string;
+    observations: number;
+    followups: number;
+    units: number;
+    unit: string;
+    scheduledUsd: number;
+    manualUsd: number;
+  }[];
   promptCount: number;
   engineCount: number;
   observations: number;
@@ -190,6 +245,8 @@ export interface AiBrandResult {
   firstMention: number | null;
 }
 export interface AiObservationRow {
+  followupStatus?: AiFollowupStatus;
+  methodology?: AiFollowupProvider | null;
   id: string;
   runId: string;
   promptId: string;
@@ -245,6 +302,8 @@ export interface AiSource {
   position: number;
 }
 export interface AiAnswer {
+  followup?: AiFollowup;
+  nextCursor?: string | null;
   observation: AiObservationRow;
   answerText: string | null;
   answerMarkdown: string | null;
@@ -316,6 +375,7 @@ export type AiTrendComparison =
   | "no_previous"
   | "no_data";
 export interface AiTrend {
+  methodologies?: (AiFollowupProvider | null)[];
   days: number;
   comparison: AiTrendComparison;
   current: AiTrendPeriod;

@@ -1,3 +1,4 @@
+import { useId } from "react";
 import { cn } from "cn";
 import { Info, TriangleAlert } from "lucide-react";
 import { EngineLabel } from "./EngineLabel";
@@ -19,6 +20,7 @@ import {
 export type TrackerDraft = {
   locationCode: number;
   languageCode: string;
+  followupsEnabled: boolean;
   engines: AiEngine[];
   topic: { name: string; prompts: string[] };
 };
@@ -38,6 +40,18 @@ export function TrackerTrackingFields({
   disabled: boolean;
 }) {
   const country = aiCountryLabel(value.locationCode);
+  const followupLabelId = useId();
+  const followupHelpId = useId();
+  const currentMarket =
+    value.locationCode === state.tracker?.locationCode &&
+    value.languageCode === state.tracker?.languageCode;
+  const showFollowups =
+    state.followupAvailability !== undefined || state.tracker?.followupsEnabled;
+  const unavailableFollowups = currentMarket
+    ? state.followupAvailability?.filter(
+        ({ engine, available }) => value.engines.includes(engine) && !available,
+      )
+    : undefined;
   const engineGroup = (
     title: string,
     help: string,
@@ -139,6 +153,49 @@ export function TrackerTrackingFields({
           })
         }
       />
+      {showFollowups && (
+        <div className="space-y-2 rounded-lg border border-border p-3">
+          <label className="flex items-start gap-3">
+            <Checkbox
+              className="mt-0.5"
+              aria-labelledby={followupLabelId}
+              aria-describedby={followupHelpId}
+              checked={value.followupsEnabled}
+              disabled={disabled}
+              onCheckedChange={(checked) =>
+                onChange({ ...value, followupsEnabled: checked })
+              }
+            />
+            <span>
+              <span id={followupLabelId} className="block text-sm font-medium">
+                Collect AI explanations
+              </span>
+              <span
+                id={followupHelpId}
+                className="block text-sm text-muted-foreground"
+              >
+                Ask why the AI mentioned or omitted your brand and cited or left
+                out your site. Review availability and cost before saving.
+              </span>
+            </span>
+          </label>
+          {value.followupsEnabled && !!unavailableFollowups?.length && (
+            <ul className="space-y-1 pl-7 text-xs text-muted-foreground">
+              {unavailableFollowups.map(({ engine, reason }) => (
+                <li
+                  key={engine}
+                  className="flex flex-wrap items-center gap-x-2"
+                >
+                  <EngineLabel engine={engine} />
+                  <span>
+                    {reason ?? "Follow-ups unavailable in this market."}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
     </section>
   );
 }

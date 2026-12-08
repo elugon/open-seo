@@ -37,7 +37,7 @@ function notice(trend: AiTrend, collecting: boolean) {
     case "incomplete":
       return `Fewer than 90% of planned answers were collected in one period, so no change is shown. Failed collections never count as lost visibility.`;
     case "scope_changed":
-      return `No prompt and engine has answers for the same market and brand in both periods. The tracked scope changed, so the periods cannot be compared.`;
+      return "The tracked scope changed. Comparing periods requires answers with the same prompt, engine, market, brand and collection method.";
     case "no_data":
       return collecting
         ? "Collecting answers. Visibility appears here when the run finishes."

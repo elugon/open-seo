@@ -1,6 +1,7 @@
 import { AiVisibilityRepository as repo } from "../repositories/AiVisibilityRepository";
 import type { SaveAiTrackerInput } from "@/types/schemas/ai-visibility";
 import { projectPatch } from "./aiVisibilityMutation";
+import { quoteAiCheck, requireFollowupQuote } from "./aiVisibilityCost";
 import { getTracker } from "./aiVisibilityState";
 
 /** Creates or edits tracking. A new tracker starts weekly, first check a week out. */
@@ -12,6 +13,11 @@ export async function saveTracker(input: SaveAiTrackerInput) {
     patch,
     current,
   );
+  if (rows.tracker.followupsEnabled)
+    requireFollowupQuote(
+      await quoteAiCheck(rows),
+      rows.tracker.followupsMaxCostMicros,
+    );
   await repo.saveConfiguration(rows);
   return { state: await getTracker({ projectId }), created, updated, skipped };
 }

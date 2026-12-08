@@ -92,13 +92,21 @@ export function parseDataforseoAnswer(
     markdown = result.markdown ?? null;
     sources = result.sources ?? [];
   }
-  if (markdown) markdown = withoutNul(markdown);
-  const answerText = markdown ? markdownToText(markdown) : "";
+  return normalizeAiAnswer(markdown, sources, result.datetime);
+}
+
+export function normalizeAiAnswer(
+  markdown: string | null,
+  sources: unknown[],
+  datetime?: string | null,
+): ParsedAiAnswer {
+  const cleanMarkdown = markdown ? withoutNul(markdown) : null;
+  const answerText = cleanMarkdown ? markdownToText(cleanMarkdown) : "";
   return {
-    answerMarkdown: answerText.trim() ? markdown : null,
+    answerMarkdown: answerText.trim() ? cleanMarkdown : null,
     answerText: answerText.trim() ? answerText : "",
     citations: citationsFrom(sources),
-    collectedAt: dateOrNull(result.datetime),
+    collectedAt: dateOrNull(datetime),
   };
 }
 
@@ -112,7 +120,11 @@ function linkedPages(markdown: string): { url: string }[] {
       /(?<!!)\[(?:[^[\]]|\[[^\]]*\])*\]\((https?:\/\/[^)\s]+)\)/g,
     ),
     ([, url]) => ({ url }),
-  ).filter(({ url }) => !/^https?:\/\/([a-z0-9-]+\.)*google\.com\//i.test(url));
+  ).filter(({ url }) => isExternalGoogleAnswerLink(url));
+}
+
+export function isExternalGoogleAnswerLink(url: string): boolean {
+  return !/^https?:\/\/([a-z0-9-]+\.)*google\.com\//i.test(url);
 }
 
 /** A product card in a shopping element: `[![name](image)](product page)`. */
@@ -156,21 +168,13 @@ export function parseLlmResponseAnswer(
   const sections = (result.items ?? [])
     .filter((item) => item.type === "message")
     .flatMap((item) => item.sections ?? []);
-  const markdown = withoutNul(
+  return normalizeAiAnswer(
     sections
       .map((section) => section.text ?? "")
       .filter(Boolean)
       .join("\n\n"),
+    sections.flatMap((section) => section.annotations ?? []),
   );
-  const answerText = markdownToText(markdown);
-  return {
-    answerMarkdown: answerText.trim() ? markdown : null,
-    answerText: answerText.trim() ? answerText : "",
-    citations: citationsFrom(
-      sections.flatMap((section) => section.annotations ?? []),
-    ),
-    collectedAt: null,
-  };
 }
 
 /** Postgres text columns reject NUL, which scraped answers and titles can carry. */

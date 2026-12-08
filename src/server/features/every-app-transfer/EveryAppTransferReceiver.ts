@@ -228,6 +228,14 @@ async function receiveRows(transfer: Transfer, command: RowsCommand) {
   }
   const userIds = await userIdsFor(transfer);
   const mapValue = command.columns.map((column) => {
+    // Recurring charges approved for a self-host provider cannot transfer.
+    if (command.table === "ai_trackers" && column === "followups_enabled")
+      return () => 0;
+    if (
+      command.table === "ai_trackers" &&
+      column === "followups_max_cost_micros"
+    )
+      return () => null;
     if (column === "organization_id") {
       return () => SHARED_WORKSPACE_ORGANIZATION_ID;
     }

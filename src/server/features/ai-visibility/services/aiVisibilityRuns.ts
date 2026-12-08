@@ -1,3 +1,13 @@
+import { quoteAiCheck, requireFollowupQuote } from "./aiVisibilityCost";
+import {
+  followupQuestion,
+  followupVersion,
+  supportsFollowup,
+} from "./aiVisibilityFollowupConfig";
+import { expireAiConversations } from "./aiVisibilityConversations";
+import { getRunConversationCosts } from "./aiVisibilityConversationReads";
+import { usdMicros } from "@/shared/ai-visibility";
+import type { aiFollowups, aiObservations } from "@/db/schema";
 import { env } from "cloudflare:workers";
 import {
   AiVisibilityRepository as repo,
@@ -57,6 +67,7 @@ export async function failAiRun(runId: string, error: string) {
   const run = await repo.getRunInternal(runId);
   if (!run || (run.status !== "queued" && run.status !== "running")) return;
   await repo.failPendingObservations(runId, error);
+  await expireAiConversations(runId);
   await repo.updateActiveRun(runId, {
     status: "failed",
     completedAt: new Date().toISOString(),
@@ -78,8 +89,35 @@ export async function startRun(
   trigger: RunRow["trigger"],
   billing: BillingCustomerContext,
   promptIds?: string[],
+  manualCapUsd?: number,
 ): Promise<AiRun> {
-  if (!(await hasDataforseoAccess()))
+  const quote = config.tracker.followupsEnabled
+    ? await quoteAiCheck(config, promptIds)
+    : null;
+  if (quote) {
+    const cap =
+      trigger === "manual" && manualCapUsd !== undefined
+        ? usdMicros(manualCapUsd)
+        : config.tracker.followupsMaxCostMicros;
+    try {
+      requireFollowupQuote(
+        quote,
+        cap,
+        trigger === "manual" ? "manual" : "scheduled",
+      );
+    } catch (error) {
+      if (trigger !== "manual" && error instanceof AiVisibilityError)
+        await repo.updateTracker(config.tracker.id, {
+          lastSkipReason: error.reason,
+        });
+      throw error;
+    }
+  }
+  if (
+    (!quote ||
+      quote.providerBreakdown.some((row) => row.provider === "dataforseo")) &&
+    !(await hasDataforseoAccess())
+  )
     throw new AiVisibilityError(
       "PROVIDER_NOT_CONFIGURED",
       "An operator must configure DATAFORSEO_API_KEY before collection. Your saved tracker remains available.",
@@ -131,6 +169,33 @@ export async function startRun(
   // Two attempts: once normally, once after failing a stale blocker.
   for (let attempt = 0; attempt < 2; attempt++) {
     const id = crypto.randomUUID();
+    const followups: (typeof aiFollowups.$inferInsert)[] = [];
+    const observations: (typeof aiObservations.$inferInsert)[] = [];
+    for (const prompt of scope.prompts) {
+      for (const engine of scope.engines) {
+        const observationId = crypto.randomUUID();
+        const offer = supportsFollowup(engine)
+          ? quote?.providers.get(engine)
+          : undefined;
+        observations.push({
+          id: observationId,
+          runId: id,
+          promptId: prompt.id,
+          engine,
+          branded: aiPromptIsBranded(prompt.text, own),
+          ...(offer ? { methodology: offer.provider } : {}),
+        });
+        if (offer)
+          followups.push({
+            observationId,
+            prompt: followupQuestion(config.tracker.languageCode, own),
+            version: followupVersion,
+            brandName: own.name,
+            brandDomain: own.domain,
+            priceMicros: offer.priceMicros,
+          });
+      }
+    }
     try {
       await repo.createRun(
         {
@@ -142,15 +207,8 @@ export async function startRun(
           languageCode: config.tracker.languageCode,
           createdAt: new Date().toISOString(),
         },
-        scope.prompts.flatMap((prompt) =>
-          scope.engines.map((engine) => ({
-            id: crypto.randomUUID(),
-            runId: id,
-            promptId: prompt.id,
-            engine,
-            branded: aiPromptIsBranded(prompt.text, own),
-          })),
-        ),
+        observations,
+        ...(followups.length ? ([followups] as const) : []),
       );
     } catch (error) {
       // The one-active-run index rejected the insert, or it truly failed.
@@ -201,6 +259,14 @@ export async function runCheck(
   billing: BillingCustomerContext,
 ): Promise<AiRun> {
   const config = await requireConfiguration(input.projectId);
+  if (config.tracker.followupsEnabled)
+    return startRun(
+      config,
+      "manual",
+      billing,
+      input.promptIds,
+      input.maxCostUsd,
+    );
   const scope = aiScope(config, input.promptIds);
   // Price the check now and refuse it above what the user approved.
   const { costUsd } = aiCostForAnswers(
@@ -227,5 +293,9 @@ export async function getRun(input: {
       "This run is not available in the selected project.",
     );
   const run = await reconcileAiRun(found);
-  return aiRunView(run, await repo.getObservationStatuses([run.id]));
+  const [observations, details] = await Promise.all([
+    repo.getObservationStatuses([run.id]),
+    getRunConversationCosts(run.id),
+  ]);
+  return { ...aiRunView(run, observations), ...details };
 }

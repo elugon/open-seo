@@ -1,0 +1,334 @@
+import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import {
+  expect,
+  test,
+  type APIRequest,
+  type APIRequestContext,
+} from "@playwright/test";
+import { z } from "zod";
+import { createApiKey } from "./mcp-isolation/auth";
+import { callTool, structured, type Credential } from "./mcp-isolation/mcp";
+import { createdProjectSchema } from "./mcp-isolation/schemas";
+
+// pnpm test:e2e:ai-followups
+// Run in a disposable worktree with its own local D1. The fixture creates
+// two accounts and projects per run and leaves their test data available for inspection.
+// The app, sign-ins, API keys, tracker, estimates and reads are real. Only
+// completed provider work is inserted as a fixture. No collection is started.
+const runId = randomUUID();
+const prompt = "Which tools can monitor our website?";
+const question = "Which evidence did you use in your previous answer?";
+const engines = [
+  { engine: "chatgpt", label: "ChatGPT", provider: "brightdata", units: 1 },
+  { engine: "gemini", label: "Gemini", provider: "apify", units: 2 },
+  {
+    engine: "google_ai_mode",
+    label: "Google AI Mode",
+    provider: "serpapi",
+    units: 2,
+  },
+].map((item) => ({ ...item, id: randomUUID() }));
+
+async function makeTenant(request: APIRequest, baseURL: string, label: string) {
+  const name = `Follow-up ${label}`;
+  const email = `followups-${randomUUID()}@example.com`;
+  const password = randomUUID();
+  const api = await request.newContext({
+    baseURL,
+    extraHTTPHeaders: { Origin: baseURL },
+  });
+  const operator = process.env.PLAYWRIGHT_FOLLOWUP_OPERATOR;
+  if (!operator)
+    throw new Error("Run with tests/playwright.followups.config.ts");
+  const create = await api.post("/api/standalone/admin", {
+    headers: { "x-openseo-operator-secret": operator },
+    data: { command: "create-user", name, email, password },
+  });
+  await expect(create).toBeOK();
+  const login = await api.post("/api/auth/sign-in/email", {
+    data: { email, password },
+  });
+  await expect(login).toBeOK();
+  const key = await createApiKey(
+    { api, baseURL, label, name, email, password },
+    name,
+  );
+  return { api, key };
+}
+
+async function project(api: APIRequestContext, key: Credential, name: string) {
+  const result = await callTool(api, key, {
+    name: "create_project",
+    arguments: { name, domain: "example.com" },
+  });
+  return z
+    .uuid()
+    .parse(
+      structured(result, createdProjectSchema, "create_project").project.id,
+    );
+}
+
+let owner: Awaited<ReturnType<typeof makeTenant>>;
+let other: typeof owner;
+let anon: APIRequestContext;
+let projectId: string;
+let otherProjectId: string;
+let promptId: string;
+
+function ownerCall(name: string, args: Record<string, unknown> = {}) {
+  return callTool(anon, owner.key, { name, arguments: { projectId, ...args } });
+}
+
+test.beforeAll(async ({ playwright, baseURL }) => {
+  if (!baseURL) throw new Error("Missing test server URL");
+  anon = await playwright.request.newContext({ baseURL });
+  owner = await makeTenant(playwright.request, baseURL, "owner");
+  other = await makeTenant(playwright.request, baseURL, "other");
+  projectId = await project(anon, owner.key, "Owner");
+  otherProjectId = await project(anon, other.key, "Other");
+  const saved = await ownerCall("save_ai_visibility_tracker", {
+    followupsEnabled: true,
+    followupsMaxCostUsd: 0.11,
+    engines: engines.map(({ engine }) => engine),
+    locationCode: 2840,
+    languageCode: "en",
+    prompts: [{ text: prompt }],
+  });
+  const {
+    data: { state },
+  } = structured(
+    saved,
+    z.object({
+      data: z.object({
+        state: z.object({
+          tracker: z.object({ id: z.uuid() }),
+          prompts: z.array(z.object({ id: z.uuid(), text: z.string() })),
+        }),
+      }),
+    }),
+    "save_ai_visibility_tracker",
+  );
+  const savedPrompt = state.prompts.find((p) => p.text === prompt);
+  if (!savedPrompt)
+    throw new Error("Saved tracker did not include the test prompt");
+  promptId = savedPrompt.id;
+  const paused = await ownerCall("set_ai_visibility_schedule", {
+    enabled: false,
+  });
+  expect(paused.structuredContent).toMatchObject({
+    data: { state: { tracker: { enabled: false } } },
+  });
+  const now = new Date().toISOString();
+  const inserts = engines.flatMap(({ id, engine, provider, units }) => {
+    const complete = engine !== "google_ai_mode";
+    const source = `https://${provider}.example/review`;
+    const rows = [
+      `INSERT INTO ai_observations (id, run_id, prompt_id, engine, methodology, branded, status, collected_at, answer_markdown)
+       VALUES ('${id}', '${runId}', '${promptId}', '${engine}', '${provider}', 0, 'completed', '${now}', 'Original answer from ${provider}.')`,
+      `INSERT INTO ai_followups (observation_id, prompt, version, brand_name, brand_domain, price_micros, status, answer_markdown)
+       VALUES ('${id}', '${question}', 1, 'Owner', 'example.com', 10000, '${complete ? "completed" : "unavailable"}', ${complete ? `'Diagnostic answer from ${provider}.'` : "NULL"})`,
+      `INSERT INTO ai_followup_operations (observation_id, step, receipt, continuation_token, started_at, finalized_at, units)
+       VALUES ('${id}', 1, 'private-receipt-${runId}', 'private-token-${runId}', '${now}', '${now}', ${complete ? units : 1})`,
+    ];
+    if (complete)
+      rows.push(`INSERT INTO ai_followup_sources (id, observation_id, url, domain, title, position)
+      VALUES ('${randomUUID()}', '${id}', '${source}', '${provider}.example', 'Evidence from ${provider}', 1)`);
+    return rows;
+  });
+  // Only test-defined values and UUID-validated IDs enter the local SQL.
+  execFileSync("pnpm", [
+    "exec",
+    "wrangler",
+    "d1",
+    "execute",
+    "DB",
+    "--local",
+    "--command",
+    [
+      `INSERT INTO ai_runs (id, tracker_id, project_id, trigger, status, location_code, language_code, created_at, completed_at)
+     VALUES ('${runId}', '${state.tracker.id}', '${projectId}', 'manual', 'completed', 2840, 'en', '${now}', '${now}')`,
+      ...inserts,
+    ].join(";"),
+  ]);
+});
+
+test.afterAll(async () => {
+  await Promise.all([
+    anon?.dispose(),
+    owner?.api.dispose(),
+    other?.api.dispose(),
+  ]);
+});
+
+test("saved cap and estimate cover three providers and both turns", async () => {
+  const tracker = await ownerCall("get_ai_visibility_tracker");
+  expect(tracker.structuredContent).toMatchObject({
+    data: { tracker: { followupsEnabled: true, followupsMaxCostUsd: 0.11 } },
+  });
+  const quote = await ownerCall("estimate_ai_visibility_cost");
+  expect(quote.structuredContent).toMatchObject({
+    data: {
+      followupCount: 3,
+      followupsReady: true,
+      observations: 3,
+      runNowCostUsd: 0.11,
+      providerBreakdown: expect.arrayContaining(
+        engines.map(({ engine, provider, units }) =>
+          expect.objectContaining({ engine, provider, units, followups: 1 }),
+        ),
+      ),
+    },
+  });
+  const declined = await ownerCall("save_ai_visibility_tracker", {
+    followupsMaxCostUsd: 0.1,
+  });
+  expect(declined.structuredContent).toMatchObject({
+    status: "error",
+    code: "COST_LIMIT_EXCEEDED",
+  });
+});
+
+test("MCP reports diagnostic status and usage separately from original answers", async () => {
+  const run = await ownerCall("get_ai_visibility_run", { runId });
+  expect(run.structuredContent).toMatchObject({
+    data: {
+      completed: 3,
+      followups: { expected: 3, completed: 2, failed: 1, pending: 0 },
+      usage: expect.arrayContaining(
+        engines.map(({ engine, provider, units }) =>
+          expect.objectContaining({
+            provider,
+            estimatedUnits: units,
+            confirmedUnits: engine === "google_ai_mode" ? 1 : units,
+          }),
+        ),
+      ),
+    },
+  });
+  const results = await ownerCall("get_ai_visibility_results", { runId });
+  expect(results.structuredContent).toMatchObject({
+    data: {
+      totalCount: 3,
+      rows: expect.arrayContaining(
+        engines.map(({ engine, provider }) =>
+          expect.objectContaining({
+            engine,
+            methodology: provider,
+            followupStatus:
+              engine === "google_ai_mode" ? "unavailable" : "completed",
+          }),
+        ),
+      ),
+    },
+  });
+  const sources = await ownerCall("get_ai_visibility_sources", { runId });
+  expect(sources.structuredContent).toMatchObject({ data: { rows: [] } });
+});
+
+test("authenticated prompt page displays the same two turns and citations as MCP", async ({
+  browser,
+  baseURL,
+}) => {
+  const context = await browser.newContext({
+    baseURL,
+    storageState: await owner.api.storageState(),
+  });
+  try {
+    const page = await context.newPage();
+    await page.goto(`/p/${projectId}/ai-visibility/prompts/${promptId}`);
+    await page
+      .getByRole("dialog", { name: "One quick setup step" })
+      .getByRole("button", { name: "Dismiss" })
+      .click();
+    await expect(page.getByRole("heading", { name: prompt })).toBeVisible();
+    for (const { id, label, provider, engine } of engines) {
+      const result = await ownerCall("get_ai_visibility_answer", {
+        observationId: id,
+      });
+      expect(result.body).not.toContain(`private-token-${runId}`);
+      expect(result.body).not.toContain(`private-receipt-${runId}`);
+      const { data } = structured(
+        result,
+        z.object({
+          data: z.object({
+            answerMarkdown: z.string(),
+            sources: z.array(z.unknown()),
+            followup: z.object({
+              prompt: z.string(),
+              answerMarkdown: z.string().nullable(),
+              sources: z.array(
+                z.object({ title: z.string(), url: z.string() }),
+              ),
+            }),
+          }),
+        }),
+        "get_ai_visibility_answer",
+      );
+      expect(data.sources).toEqual([]);
+      expect(data.answerMarkdown).toBe(`Original answer from ${provider}.`);
+      expect(data.followup.prompt).toBe(question);
+      await page.getByRole("combobox", { name: "AI provider" }).click();
+      await page.getByRole("option", { name: label, exact: true }).click();
+      await expect(
+        page.getByText(data.answerMarkdown, { exact: true }),
+      ).toBeVisible();
+      const followup = page.getByRole("region", { name: "AI explanation" });
+      await expect(
+        followup.getByText(data.followup.prompt, { exact: true }),
+      ).toBeVisible();
+      if (engine === "google_ai_mode") {
+        expect(data.followup.answerMarkdown).toBeNull();
+        await expect(followup.getByRole("status")).toContainText("unavailable");
+      } else {
+        expect(data.followup.answerMarkdown).toBe(
+          `Diagnostic answer from ${provider}.`,
+        );
+        await expect(
+          followup.getByText(data.followup.answerMarkdown!, { exact: true }),
+        ).toBeVisible();
+        expect(data.followup.sources).toHaveLength(1);
+        const [citation] = data.followup.sources;
+        await expect(
+          followup.getByRole("link", { name: citation.title }),
+        ).toHaveAttribute("href", citation.url);
+      }
+    }
+  } finally {
+    await context.close();
+  }
+});
+
+test("a second workspace cannot read the owner's follow-up by either project ID or observation ID", async ({
+  browser,
+  baseURL,
+}) => {
+  const observationId = engines[0].id;
+  for (const claimedProject of [otherProjectId, projectId]) {
+    const denied = await callTool(anon, other.key, {
+      name: "get_ai_visibility_answer",
+      arguments: { projectId: claimedProject, observationId },
+    });
+    expect(denied.isError).toBe(true);
+    if (claimedProject === otherProjectId)
+      expect(denied.structuredContent).toMatchObject({
+        status: "error",
+        code: "ANSWER_NOT_FOUND",
+      });
+    expect(denied.body).not.toContain("Diagnostic answer");
+  }
+  const context = await browser.newContext({
+    baseURL,
+    storageState: await other.api.storageState(),
+  });
+  try {
+    const page = await context.newPage();
+    await page.goto(`/p/${projectId}/ai-visibility/prompts/${promptId}`);
+    await expect(page).not.toHaveURL(new RegExp(projectId));
+    await expect(
+      page.getByRole("region", { name: "AI explanation" }),
+    ).toHaveCount(0);
+  } finally {
+    await context.close();
+  }
+});

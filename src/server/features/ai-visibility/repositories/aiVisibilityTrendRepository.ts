@@ -30,6 +30,7 @@ export async function getTrendObservations(runIds: string[]) {
           runId: aiObservations.runId,
           promptId: aiObservations.promptId,
           engine: aiObservations.engine,
+          methodology: aiObservations.methodology,
           branded: aiObservations.branded,
           status: aiObservations.status,
           // Not the answer itself: trend reads hundreds of runs.

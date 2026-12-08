@@ -18,6 +18,11 @@ import {
 import type { AiTrackerPatch } from "@/types/schemas/ai-visibility";
 import type { AiPrompt, AiTrackerState } from "@/shared/ai-visibility";
 import { TopicField } from "./TopicField";
+import {
+  FollowupCapReview,
+  FollowupCostDetails,
+  followupCostApproval,
+} from "./FollowupCostDetails";
 import { AiLoading, AiQueryError, aiVisibilityKey } from "./shared";
 
 export function TrackerPatchReview({
@@ -39,10 +44,13 @@ export function TrackerPatchReview({
   onClose: () => void;
   onSaved: (state: AiTrackerState) => void;
 }) {
+  const needsEstimate = Boolean(
+    state.tracker?.enabled || state.tracker?.followupsEnabled,
+  );
   const estimate = useQuery({
     queryKey: [...aiVisibilityKey(projectId), "changeEstimate", patch],
     queryFn: () => estimateAiVisibilityCost({ data: { projectId, patch } }),
-    enabled: Boolean(state.tracker?.enabled),
+    enabled: needsEstimate,
     staleTime: 0,
     gcTime: 0,
     refetchOnWindowFocus: false,
@@ -52,12 +60,21 @@ export function TrackerPatchReview({
     // spinner, and Save waits for the new one.
     placeholderData: keepPreviousData,
   });
+  const approval = estimate.data
+    ? followupCostApproval(estimate.data, state.tracker, patch)
+    : undefined;
   const save = useMutation({
     mutationFn: () =>
-      saveAiVisibilityTracker({ data: { projectId, ...patch } }),
+      saveAiVisibilityTracker({
+        data: {
+          projectId,
+          ...patch,
+          followupsMaxCostUsd:
+            approval?.approvedMax ?? patch.followupsMaxCostUsd,
+        },
+      }),
     onSuccess: (result) => onSaved(result.state),
   });
-  const needsEstimate = state.tracker?.enabled;
   return (
     <Dialog
       open
@@ -99,6 +116,8 @@ export function TrackerPatchReview({
           />
         ) : (
           <>
+            {estimate.data && <FollowupCostDetails estimate={estimate.data} />}
+            {approval && <FollowupCapReview approval={approval} />}
             {save.error && <AiQueryError error={save.error} />}
             <DialogFooter>
               <Button
@@ -110,12 +129,17 @@ export function TrackerPatchReview({
               </Button>
               <Button
                 disabled={
-                  save.isPending || !canSave || estimate.isPlaceholderData
+                  save.isPending ||
+                  !canSave ||
+                  estimate.isPlaceholderData ||
+                  approval?.blocked
                 }
                 onClick={() => save.mutate()}
               >
                 {save.isPending && <Loader2 className="size-4 animate-spin" />}
-                Save change
+                {approval?.approvedMax === undefined
+                  ? "Save change"
+                  : "Approve cost and save"}
               </Button>
             </DialogFooter>
           </>

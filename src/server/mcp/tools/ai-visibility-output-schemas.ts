@@ -7,6 +7,14 @@ const nullableText = text.nullable();
 const count = z.number().int().nonnegative();
 const money = z.number().nonnegative();
 const flag = z.boolean();
+const followupProvider = z.enum(["brightdata", "apify", "serpapi"]);
+const followupStatus = z.enum([
+  "pending",
+  "completed",
+  "failed",
+  "unavailable",
+  "reconciliation_required",
+]);
 const coverage = z.looseObject({
   expected: count,
   completed: count,
@@ -21,6 +29,21 @@ export const aiRunOutput = z.looseObject({
   createdAt: text,
   completedAt: nullableText,
   pollAfterSeconds: count,
+  followups: coverage.optional(),
+  usage: z
+    .array(
+      z.looseObject({
+        provider: text,
+        unit: text,
+        estimatedUnits: money,
+        estimatedUsd: money.optional(),
+        confirmedUnits: money,
+        unknownOperations: count,
+        equivalentUsd: money,
+        confirmedChargeUsd: money.nullable(),
+      }),
+    )
+    .optional(),
 });
 export const aiTrackerOutput = z.looseObject({
   configured: flag,
@@ -30,6 +53,8 @@ export const aiTrackerOutput = z.looseObject({
       id: text,
       projectId: text,
       enabled: flag,
+      followupsEnabled: flag.optional(),
+      followupsMaxCostUsd: money.nullable().optional(),
       locationCode: count,
       languageCode: text,
       scheduleInterval: text,
@@ -63,6 +88,15 @@ export const aiTrackerOutput = z.looseObject({
     }),
   ),
   recentRuns: z.array(aiRunOutput),
+  followupAvailability: z
+    .array(
+      z.looseObject({
+        engine,
+        available: flag,
+        reason: nullableText,
+      }),
+    )
+    .optional(),
 });
 export const aiCostOutput = z.looseObject({
   promptCount: count,
@@ -78,6 +112,22 @@ export const aiCostOutput = z.looseObject({
   monthlyCostUsd: money,
   currency: z.literal("USD"),
   warnings: z.array(text),
+  followupCount: count.optional(),
+  followupsReady: flag.optional(),
+  providerBreakdown: z
+    .array(
+      z.looseObject({
+        engine,
+        provider: text,
+        observations: count,
+        followups: count,
+        units: money,
+        unit: text,
+        scheduledUsd: money,
+        manualUsd: money,
+      }),
+    )
+    .optional(),
 });
 const observation = z.looseObject({
   id: text,
@@ -88,6 +138,13 @@ const observation = z.looseObject({
   branded: flag,
   engine,
   status: z.enum(["pending", "completed", "failed"]),
+  methodology: followupProvider
+    .nullable()
+    .optional()
+    .describe(
+      "Initial-answer collection provider. Null indicates the legacy method.",
+    ),
+  followupStatus: followupStatus.optional(),
   brands: z.array(
     z.looseObject({
       name: text,
@@ -130,18 +187,31 @@ export const aiResultsOutput = z.looseObject({
   }),
   truncated: flag,
 });
+const sources = z.array(
+  z.looseObject({
+    url: text,
+    domain: text,
+    title: nullableText,
+    position: count,
+  }),
+);
 export const aiAnswerOutput = z.looseObject({
   observation,
   answerText: nullableText,
   answerMarkdown: nullableText,
-  sources: z.array(
-    z.looseObject({
-      url: text,
-      domain: text,
-      title: nullableText,
-      position: count,
-    }),
-  ),
+  sources,
+  followup: z
+    .looseObject({
+      status: followupStatus,
+      provider: followupProvider,
+      prompt: text,
+      answerMarkdown: nullableText,
+      sources,
+      collectedAt: nullableText,
+      error: nullableText,
+    })
+    .optional(),
+  nextCursor: nullableText.optional(),
   mentions: z.array(
     z.looseObject({
       domain: text,
@@ -201,6 +271,12 @@ const trendMetric = z.looseObject({
 });
 export const aiTrendOutput = z.looseObject({
   days: count,
+  methodologies: z
+    .array(followupProvider.nullable())
+    .optional()
+    .describe(
+      "Collection methods present in the trend. Null indicates the legacy method.",
+    ),
   comparison: z.enum([
     "comparable",
     "incomplete",

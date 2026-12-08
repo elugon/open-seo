@@ -114,6 +114,70 @@ const query = { projectId, branded: "all" as const, limit: 25 };
 beforeEach(() => testDb.seedProject());
 
 describe("AI visibility results", () => {
+  it("pages a stored follow-up independently of baseline evidence and exports its full text", async () => {
+    const runId = await seedRun("baseline", [{ markdown: "Original answer" }]);
+    const observationId = `${runId}:prompt-0`;
+    const followupPrompt = "What would you say about OpenSEO?";
+    const followupMarkdown = `${"Follow-up evidence. ".repeat(1_275)}End.`;
+    await testDb.client.execute({
+      sql: "UPDATE ai_observations SET methodology = 'brightdata' WHERE id = ?",
+      args: [observationId],
+    });
+    await testDb.client.execute({
+      sql: `INSERT INTO ai_followups
+            (observation_id, prompt, version, brand_name, brand_domain, price_micros, status, answer_markdown)
+            VALUES (?, ?, 1, 'OpenSEO', 'openseo.so', 100, 'completed', ?)`,
+      args: [observationId, followupPrompt, followupMarkdown],
+    });
+    await testDb.client.execute({
+      sql: `INSERT INTO ai_followup_sources (id, observation_id, url, domain, position)
+            VALUES ('source', ?, 'https://openseo.so/', 'openseo.so', 1)`,
+      args: [observationId],
+    });
+
+    const input = { ...query, includeHistory: false, competitorGap: false };
+    const results = await loadAiResults(input);
+    expect(results.rows[0]).toMatchObject({
+      followupStatus: "completed",
+      citationCount: 0,
+    });
+    expect(results.run?.usage).toMatchObject([
+      { provider: "brightdata", estimatedUnits: 1, estimatedUsd: 0.0001 },
+    ]);
+    const first = await loadAiAnswer({ projectId, observationId });
+    expect(first.answerMarkdown).toBe("Original answer");
+    expect(first.sources).toEqual([]);
+    expect(first.followup).toMatchObject({
+      prompt: followupPrompt,
+      sources: [{ url: "https://openseo.so/" }],
+    });
+    expect(first.nextCursor).toBeTruthy();
+    let retained = first.followup?.answerMarkdown ?? "";
+    let cursor = first.nextCursor;
+    for (let pages = 0; cursor && pages < 10; pages++) {
+      const page = await loadAiAnswer({ projectId, observationId, cursor });
+      retained += page.followup?.answerMarkdown ?? "";
+      cursor = page.nextCursor;
+    }
+    expect(cursor).toBeNull();
+    expect(retained).toBe(followupMarkdown);
+
+    await exportAiData({ ...input, format: "json" }, "https://app.openseo.so");
+    const [, body] = r2Put.mock.calls[0];
+    expect(JSON.parse(body)).toMatchObject({
+      answers: [{ followup: { answerMarkdown: followupMarkdown } }],
+    });
+
+    await exportAiData({ ...input, format: "csv" }, "https://app.openseo.so");
+    const [, csv] = r2Put.mock.calls[1];
+    expect(csv).toContain(
+      '"followup_prompt","followup_collected_at","followup_citation_urls","followup_answer_markdown"',
+    );
+    expect(csv).toContain(
+      `"${followupPrompt}","","https://openseo.so/","${followupMarkdown}"`,
+    );
+  });
+
   it("rates brands over answered collections only; empty and failed ones are coverage", async () => {
     await seedRun("baseline", [
       { markdown: "OpenSEO and Ahrefs", mentioned: ["OpenSEO", "Ahrefs"] },

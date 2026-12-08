@@ -156,7 +156,10 @@ export const getAiVisibilityAnswer = createServerFn({ method: "POST" })
   .middleware(requireProjectReadContext)
   .validator(aiAnswerSchema)
   .handler(({ data, context }) =>
-    AiVisibilityService.getAnswer({ ...data, projectId: context.projectId }),
+    AiVisibilityService.getAnswer(
+      { ...data, projectId: context.projectId },
+      { full: true },
+    ),
   );
 
 export const exportAiVisibilityData = createServerFn({ method: "POST" })

@@ -24,6 +24,7 @@ import {
   aiObservationStatusLabel,
   aiBrandLabel,
   type AiAnswer,
+  type AiFollowup,
 } from "@/shared/ai-visibility";
 import { DomainFavicon } from "./DomainFavicon";
 import {
@@ -46,6 +47,8 @@ export function AnswerContent({
     queryFn: () =>
       getAiVisibilityAnswer({ data: { projectId, observationId } }),
     staleTime: 0,
+    refetchInterval: (answerQuery) =>
+      answerQuery.state.data?.followup?.status === "pending" ? 5_000 : false,
   });
   if (query.isPending) return <AiLoading />;
   if (query.isError)
@@ -139,6 +142,7 @@ function AnswerEvidence({ answer }: { answer: AiAnswer }) {
               a negative brand result.
             </p>
           )}
+          {answer.followup && <FollowupEvidence followup={answer.followup} />}
         </article>
         <aside
           className={`min-w-0 bg-muted/20 p-4 lg:block lg:border-l border-border ${view === "answer" ? "hidden" : ""}`}
@@ -257,6 +261,57 @@ function AnswerEvidence({ answer }: { answer: AiAnswer }) {
         </aside>
       </div>
     </div>
+  );
+}
+
+const followupStatus: Record<AiFollowup["status"], string> = {
+  pending: "Collecting the follow-up answer.",
+  completed: "No substantive follow-up answer was returned.",
+  unavailable: "The follow-up was unavailable for this collection.",
+  failed: "The follow-up collection failed.",
+  reconciliation_required:
+    "The provider has not confirmed the follow-up outcome.",
+};
+
+function FollowupEvidence({ followup }: { followup: AiFollowup }) {
+  return (
+    <section
+      className="space-y-4 border-t pt-5 border-border"
+      aria-label="AI explanation"
+    >
+      <h3 className="text-sm font-semibold">AI explanation</h3>
+      <blockquote className="whitespace-pre-wrap border-l-2 pl-3 font-medium border-border">
+        {followup.prompt}
+      </blockquote>
+      {followup.answerMarkdown ? (
+        <ReactMarkdown
+          remarkPlugins={[remarkGfm]}
+          components={ANSWER_COMPONENTS}
+        >
+          {followup.answerMarkdown}
+        </ReactMarkdown>
+      ) : (
+        <p className="text-muted-foreground" role="status">
+          {followupStatus[followup.status]}
+        </p>
+      )}
+      {followup.sources.length > 0 && (
+        <div className="space-y-2">
+          <h4 className="text-xs font-semibold">Follow-up citations</h4>
+          <ol className="list-decimal space-y-2 pl-5">
+            {followup.sources.map((source) => (
+              <li key={source.url}>
+                <SafeExternalLink
+                  url={source.url}
+                  label={source.title || source.url}
+                  className="inline-flex max-w-full items-start gap-1 break-words hover:text-primary hover:underline"
+                />
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
+    </section>
   );
 }
 

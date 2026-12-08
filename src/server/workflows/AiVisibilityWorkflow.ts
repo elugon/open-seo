@@ -1,3 +1,8 @@
+import { chunk } from "remeda";
+import {
+  collectAiConversationBatch,
+  expireAiConversations,
+} from "@/server/features/ai-visibility/services/aiVisibilityConversations";
 import {
   WorkflowEntrypoint,
   type WorkflowEvent,
@@ -79,6 +84,33 @@ const POLL_INTERVALS = [
 // leaves time to settle it; the hold starts after the workflow does.
 const LATE_READ_INTERVAL_MS = 30 * 60_000;
 const LATE_READS_FOR_MS = AI_TRACKING_HOLD_TTL_MS - 60 * 60_000;
+
+async function collectConversationRound(
+  step: WorkflowStep,
+  runId: string,
+  remaining: string[],
+  round: number,
+) {
+  const next: string[] = [];
+  // Each step processes groups of up to six connections. Larger steps
+  // keep the full 300-prompt tracker within workflow limits.
+  for (const [index, ids] of chunk(remaining, 18).entries()) {
+    try {
+      next.push(
+        ...(await pgStep(
+          step,
+          `conversation-${round}-${index}`,
+          LIVE_STEP,
+          () => collectAiConversationBatch(runId, ids),
+        )),
+      );
+    } catch {
+      // The persisted operation claim prevents a second paid request on replay.
+      next.push(...ids);
+    }
+  }
+  return next;
+}
 
 export class AiVisibilityWorkflow extends WorkflowEntrypoint<
   Env,
@@ -231,6 +263,26 @@ export class AiVisibilityWorkflow extends WorkflowEntrypoint<
         );
       }
       if (pending.length) await collect(`model-${index}`, true);
+    }
+    if (plan.conversationIds?.length) {
+      let remaining = plan.conversationIds;
+      try {
+        for (let round = 0; round < 12 && remaining.length; round++) {
+          remaining = await collectConversationRound(
+            step,
+            runId,
+            remaining,
+            round,
+          );
+          if (remaining.length && round < 11)
+            await step.sleep(`conversation-wait-${round}`, "30 seconds");
+        }
+        await pgStep(step, "expire-conversations", FREE_STEP, () =>
+          expireAiConversations(runId),
+        );
+      } catch (error) {
+        return markFailed(error);
+      }
     }
     for (
       let round = 0;

@@ -379,6 +379,13 @@
       "when": 1795608525102,
       "tag": "0053_tense_wind_dancer",
       "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "7",
+      "when": 1796767061726,
+      "tag": "0054_lovely_vulture",
+      "breakpoints": true
     }
   ]
 }

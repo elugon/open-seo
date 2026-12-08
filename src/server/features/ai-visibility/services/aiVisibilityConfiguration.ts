@@ -1,3 +1,4 @@
+import { usdMicros } from "@/shared/ai-visibility";
 import { sort } from "remeda";
 import type { AiTrackerPatch } from "@/types/schemas/ai-visibility";
 import {
@@ -125,6 +126,8 @@ export function projectAiConfiguration(input: {
           // New tracking runs weekly. The first check is a week out, so
           // creating a tracker never charges on its own.
           enabled: true,
+          followupsEnabled: false,
+          followupsMaxCostMicros: null,
           ...engineColumns(["chatgpt", "gemini"]),
           ...input.projectMarket,
           scheduleInterval: "weekly",
@@ -134,6 +137,12 @@ export function projectAiConfiguration(input: {
         },
         prompts: [],
       };
+  if (patch.followupsEnabled !== undefined)
+    rows.tracker.followupsEnabled = patch.followupsEnabled;
+  if (patch.followupsMaxCostUsd !== undefined)
+    rows.tracker.followupsMaxCostMicros = usdMicros(patch.followupsMaxCostUsd);
+  if (!rows.tracker.followupsEnabled)
+    rows.tracker.followupsMaxCostMicros = null;
   if (patch.engines)
     Object.assign(rows.tracker, engineColumns([...new Set(patch.engines)]));
   applyMarket(rows, patch, !previous, trackerEngines(rows.tracker));

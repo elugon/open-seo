@@ -37,7 +37,7 @@ export function PromptAnswers({
           Collected prompt: {observation.prompt}
         </p>
       )}
-      {observation.status === "completed" ? (
+      {observation.status === "completed" || observation.followupStatus ? (
         <AnswerContent
           key={observation.id}
           projectId={projectId}

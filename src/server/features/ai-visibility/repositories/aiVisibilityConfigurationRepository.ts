@@ -54,6 +54,8 @@ export function writeConfiguration(tx: Tx, rows: ConfigurationRows) {
       .onConflictDoUpdate({
         target: aiTrackers.id,
         set: {
+          followupsEnabled: tracker.followupsEnabled,
+          followupsMaxCostMicros: tracker.followupsMaxCostMicros,
           chatgpt: tracker.chatgpt,
           gemini: tracker.gemini,
           googleAiOverview: tracker.googleAiOverview,

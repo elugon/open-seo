@@ -22,12 +22,11 @@ import { AiVisibilityRepository as repo } from "../repositories/AiVisibilityRepo
 import {
   parseDataforseoAnswer,
   parseLlmResponseAnswer,
-  type ParsedAiAnswer,
 } from "../providers/dataforseoEvidence";
 import type { AiPostedHold } from "./aiVisibilityBilling";
 import { aiBrands } from "./aiVisibilityConfiguration";
 import { AI_ANSWER_FAILURES } from "./aiVisibilityErrors";
-import { matchAiBrand } from "./aiVisibilityMatching";
+import { saveAiAnswer } from "./aiVisibilityAnswerEvidence";
 import { recordAiRunOutcome } from "./aiVisibilityRunOutcome";
 
 // Each function here is one workflow step body: inputs are its parameters and
@@ -77,10 +76,12 @@ function errorMessage(error: unknown) {
  * LLM Scraper, so every run asks their model API (`modelBatches`). startRun
  * checked credits before the run was created.
  */
-export async function prepareAiRun(
-  runId: string,
-): Promise<
-  { market: AiRunMarket; modelBatches: AiTaskBatch[] } & (
+export async function prepareAiRun(runId: string): Promise<
+  {
+    market: AiRunMarket;
+    modelBatches: AiTaskBatch[];
+    conversationIds?: string[];
+  } & (
     | { live: false; batches: AiTaskBatch[] }
     | { live: true; batches: AiLiveTask[][] }
   )
@@ -93,16 +94,24 @@ export async function prepareAiRun(
   const pending = (await repo.getObservations([runId])).filter(
     (row) => row.status === "pending",
   );
-  const live = run.trigger !== "scheduled";
+  const live =
+    run.trigger === "manual" ||
+    (run.trigger === "baseline" && !pending.some((row) => row.methodology));
   const market = {
     locationCode: run.locationCode,
     languageCode: run.languageCode,
   };
-  const tasks = pending.map((row) => ({
-    tag: row.id,
-    prompt: row.prompt,
-    engine: row.engine,
-  }));
+  const conversationIds = pending
+    .filter((row) => row.methodology)
+    .map((row) => row.id);
+  const conversationPlan = conversationIds.length ? { conversationIds } : {};
+  const tasks = pending
+    .filter((row) => !row.methodology)
+    .map((row) => ({
+      tag: row.id,
+      prompt: row.prompt,
+      engine: row.engine,
+    }));
   const modelBatches = engineBatches(
     tasks.filter((task) => aiEngineUsesModelApi(task.engine)),
     AI_LIVE_ANSWERS_PER_STEP,
@@ -112,9 +121,10 @@ export async function prepareAiRun(
     const batches: AiLiveTask[][] = [];
     for (let i = 0; i < answers.length; i += AI_LIVE_ANSWERS_PER_STEP)
       batches.push(answers.slice(i, i + AI_LIVE_ANSWERS_PER_STEP));
-    return { market, modelBatches, live, batches };
+    return { ...conversationPlan, market, modelBatches, live, batches };
   }
   return {
+    ...conversationPlan,
     market,
     modelBatches,
     live,
@@ -438,32 +448,4 @@ async function saveAiOutcome(
     return;
   }
   await saveAiAnswer(task.tag, answer, brands);
-}
-
-/** Saves one answer with its citations and brand results. */
-async function saveAiAnswer(
-  observationId: string,
-  answer: ParsedAiAnswer,
-  brands: AiBrand[],
-) {
-  await repo.persistAnswer({
-    observationId,
-    values: {
-      status: "completed",
-      collectedAt: answer.collectedAt ?? new Date().toISOString(),
-      answerMarkdown: answer.answerMarkdown,
-      error: null,
-    },
-    sources: answer.citations.map((citation) => ({
-      id: crypto.randomUUID(),
-      observationId,
-      ...citation,
-    })),
-    matches: brands.map((brand) => ({
-      id: crypto.randomUUID(),
-      observationId,
-      ...brand,
-      ...matchAiBrand(answer, brand),
-    })),
-  });
 }

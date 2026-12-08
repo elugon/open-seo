@@ -60,6 +60,7 @@ const run = {
   createdAt: "2026-09-05T00:00:00Z",
   completedAt: null,
   pollAfterSeconds: 30,
+  followups: { expected: 2, completed: 1, failed: 0, pending: 1 },
 };
 beforeEach(() => {
   vi.clearAllMocks();
@@ -179,9 +180,10 @@ describe("AI visibility assistant tools", () => {
     });
     expect(mocks.service.runCheck).not.toHaveBeenCalled();
     expect(result.structuredContent).toMatchObject({
-      data: { pending: 2 },
+      data: { pending: 2, followups: run.followups },
     });
     expect(textContent(result)).toContain("Next read after 30s");
+    expect(textContent(result)).toContain("Follow-up turns: 1/2 complete");
     expect(
       definitions.getAiVisibilityRunTool.config.outputSchema.safeParse(
         result.structuredContent,
