@@ -338,5 +338,9 @@ describe("Gemini API conversation", () => {
       secondTurnMaxUsd: 0.02304,
       pairMaxUsd: 0.081936,
     });
+    expect(globalThis.fetch).toHaveBeenLastCalledWith(
+      `https://openrouter.ai/api/v1/models/${model}/endpoints`,
+      expect.objectContaining({ method: "GET", redirect: "manual" }),
+    );
   });
 });

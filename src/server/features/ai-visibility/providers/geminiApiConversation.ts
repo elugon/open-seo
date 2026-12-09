@@ -124,7 +124,9 @@ async function fetchJson(
       method: request ? "POST" : "GET",
       headers,
       body: request ? JSON.stringify(request) : undefined,
-      redirect: "error",
+      // Older Workers reject "error" before fetching. Never forward the key
+      // to a redirect target, and reject the redirect with the HTTP check below.
+      redirect: "manual",
       signal: AbortSignal.timeout(request ? 90_000 : 10_000),
     });
     if (!response.ok) {
