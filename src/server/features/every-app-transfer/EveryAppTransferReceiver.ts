@@ -23,6 +23,7 @@ import {
   FILE_KEY_PARAM,
   FILE_METADATA_HEADER,
   fileMetadataSchema,
+  isMovableColumn,
   SCHEMA_VERSION,
   transferCommandSchema,
   type TransferCommand,
@@ -219,8 +220,11 @@ async function receiveRows(transfer: Transfer, command: RowsCommand) {
   const columns = await tableColumns(command.table);
   if (
     columns.length === 0 ||
+    (command.table === "ai_followups" && !command.columns.includes("status")) ||
     command.columns.some(
-      (name) => !columns.some((column) => column.name === name),
+      (name) =>
+        !isMovableColumn(command.table, name) ||
+        !columns.some((column) => column.name === name),
     ) ||
     command.rows.some((row) => row.length !== command.columns.length)
   ) {
@@ -228,6 +232,19 @@ async function receiveRows(transfer: Transfer, command: RowsCommand) {
   }
   const userIds = await userIdsFor(transfer);
   const mapValue = command.columns.map((column) => {
+    // The source may have dispatched a paid request. Its missing receipt
+    // cannot be reconciled or used to resume the work on this installation.
+    if (command.table === "ai_followups" && column === "status")
+      return (value: ImportValue) =>
+        value === "pending" ? "reconciliation_required" : value;
+    // Recurring charges approved for a self-host provider cannot transfer.
+    if (command.table === "ai_trackers" && column === "followups_enabled")
+      return () => 0;
+    if (
+      command.table === "ai_trackers" &&
+      column === "followups_max_cost_micros"
+    )
+      return () => null;
     if (column === "organization_id") {
       return () => SHARED_WORKSPACE_ORGANIZATION_ID;
     }

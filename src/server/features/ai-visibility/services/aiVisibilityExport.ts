@@ -50,6 +50,14 @@ export async function exportAiData(input: AiExportInput, baseUrl: string) {
             "brand_mentions",
             "citation_urls",
             "answer",
+            "methodology",
+            "followup_status",
+            "followup_provider",
+            "followup_prompt",
+            "followup_collected_at",
+            "followup_citation_urls",
+            "followup_answer_markdown",
+            "followup_error",
           ]
             .map(csvCell)
             .join(","),
@@ -67,6 +75,14 @@ export async function exportAiData(input: AiExportInput, baseUrl: string) {
                 .join("; "),
               a.sources.map((s) => s.url).join("; "),
               a.answerText,
+              a.observation.methodology,
+              a.followup?.status,
+              a.followup?.provider,
+              a.followup?.prompt,
+              a.followup?.collectedAt,
+              a.followup?.sources.map((s) => s.url).join("; "),
+              a.followup?.answerMarkdown,
+              a.followup?.error,
             ]
               .map(csvCell)
               .join(","),

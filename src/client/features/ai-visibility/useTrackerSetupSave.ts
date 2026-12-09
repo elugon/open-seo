@@ -7,7 +7,7 @@ import {
 } from "@/serverFunctions/ai-visibility";
 import { getStandardErrorMessage } from "@/client/lib/error-messages";
 import type { AiRun, AiTrackerState } from "@/shared/ai-visibility";
-import type { TrackerSetupReviewData } from "./TrackerSetupReview";
+import type { AiTrackerPatch } from "@/types/schemas/ai-visibility";
 
 export function useTrackerSetupSave({
   projectId,
@@ -18,14 +18,14 @@ export function useTrackerSetupSave({
 }) {
   return useMutation({
     mutationFn: async ({
-      accepted,
+      patch,
       scheduleWeekly,
     }: {
-      accepted: TrackerSetupReviewData;
+      patch: AiTrackerPatch;
       scheduleWeekly: boolean;
     }) => {
       const result = await saveAiVisibilityTracker({
-        data: { projectId, ...accepted.patch },
+        data: { projectId, ...patch },
       });
       if (!scheduleWeekly) return { state: result.state };
       try {

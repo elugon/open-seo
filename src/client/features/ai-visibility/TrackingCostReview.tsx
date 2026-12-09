@@ -32,6 +32,7 @@ import {
   withBrowserTimeZone,
 } from "@/client/features/rank-tracking/scheduleTime";
 import { AiLoading, AiQueryError, aiMoney, aiVisibilityKey } from "./shared";
+import { FollowupCostDetails, followupCostUsd } from "./FollowupCostDetails";
 
 const costEstimateQueryOptions = ({
   projectId,
@@ -124,6 +125,10 @@ export function TrackingCostReview({
   // Run now collects live answers; scheduled runs use the cheaper queue.
   const runCostUsd =
     (mode === "check" ? cost?.runNowCostUsd : cost?.costUsd) ?? 0;
+  const overScheduledCap =
+    mode === "schedule" &&
+    Boolean(tracker.followupsEnabled) &&
+    runCostUsd > (tracker.followupsMaxCostUsd ?? 0);
   const start = useMutation({
     mutationFn: async () => {
       if (!cost) throw new Error("Review the estimate before starting.");
@@ -179,7 +184,9 @@ export function TrackingCostReview({
               // still being refreshed.
               estimate.isFetching ||
               start.isPending ||
-              cost.observations === 0
+              cost.observations === 0 ||
+              cost.followupsReady === false ||
+              overScheduledCap
             }
             onClick={() => start.mutate()}
           >
@@ -221,15 +228,27 @@ export function TrackingCostReview({
             )}
             <Field>
               <FieldLabel>
-                {mode === "schedule" ? "Cost per run" : "Cost"}
+                {mode === "schedule"
+                  ? "Estimated cost per run"
+                  : "Estimated cost"}
               </FieldLabel>
               <span className="text-2xl font-semibold tabular-nums">
-                {aiMoney(runCostUsd)}
+                {cost.followupCount
+                  ? followupCostUsd(runCostUsd)
+                  : aiMoney(runCostUsd)}
               </span>
               <FieldDescription>
                 {/* No per-answer price: engines cost different amounts. */}
-                {`${cost.observations} ${cost.observations === 1 ? "answer" : "answers"}${mode === "schedule" ? ` · about ${aiMoney(cost.monthlyCostUsd)} a month (${cost.checksPerMonth} ${cost.checksPerMonth === 1 ? "run" : "runs"})` : ` · live answers, ready in ${aiLiveRunDuration(cost.observations)}`}`}
+                {`${cost.observations} ${cost.observations === 1 ? "answer" : "answers"}${mode === "schedule" ? ` · about ${aiMoney(cost.monthlyCostUsd)} a month (${cost.checksPerMonth} ${cost.checksPerMonth === 1 ? "run" : "runs"})` : cost.followupCount ? "" : ` · live answers, ready in ${aiLiveRunDuration(cost.observations)}`}`}
               </FieldDescription>
+              {mode === "schedule" &&
+                tracker.followupsEnabled &&
+                tracker.followupsMaxCostUsd != null && (
+                  <FieldDescription>
+                    The maximum estimated cost per check is{" "}
+                    {followupCostUsd(tracker.followupsMaxCostUsd)} USD.
+                  </FieldDescription>
+                )}
               {/* Pausing keeps the next check, so only a tracker never scheduled has none. */}
               {mode === "check" && tracker.nextCheckAt && (
                 <FieldDescription>
@@ -237,6 +256,13 @@ export function TrackingCostReview({
                 </FieldDescription>
               )}
             </Field>
+            <FollowupCostDetails estimate={cost} manual={mode === "check"} />
+            {overScheduledCap && cost.followupsReady !== false && (
+              <p className="text-sm text-muted-foreground">
+                Review and approve the new cost in Tracking settings before
+                scheduling this check.
+              </p>
+            )}
             {start.error && <AiQueryError error={start.error} />}
           </>
         )

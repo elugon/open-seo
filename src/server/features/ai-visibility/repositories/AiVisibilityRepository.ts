@@ -9,6 +9,7 @@ import {
   aiObservations,
   aiSources,
   aiMatches,
+  aiFollowups,
   projects,
   projectCompetitors,
 } from "@/db/schema";
@@ -35,15 +36,17 @@ const ACTIVE_RUN_STATUSES: RunRow["status"][] = ["queued", "running"];
 async function createRun(
   run: typeof aiRuns.$inferInsert,
   observations: (typeof aiObservations.$inferInsert)[],
+  followups: (typeof aiFollowups.$inferInsert)[] = [],
 ) {
   await runBatch((tx) => [
     tx.insert(aiRuns).values(run),
     // A full tracker is 1,800 answers, too many for one statement each. D1
     // allows 100 bound parameters per statement: 6 per answer, with the
     // status default.
-    ...chunk(observations, 16).map((rows) =>
+    ...chunk(observations, 14).map((rows) =>
       tx.insert(aiObservations).values(rows),
     ),
+    ...chunk(followups, 12).map((rows) => tx.insert(aiFollowups).values(rows)),
   ]);
 }
 
@@ -98,6 +101,7 @@ const observationColumns = {
   promptId: aiObservations.promptId,
   engine: aiObservations.engine,
   branded: aiObservations.branded,
+  methodology: aiObservations.methodology,
   status: aiObservations.status,
   collectedAt: aiObservations.collectedAt,
   answerMarkdown: aiObservations.answerMarkdown,

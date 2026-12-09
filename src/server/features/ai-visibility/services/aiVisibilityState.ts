@@ -1,3 +1,9 @@
+import {
+  followupMarket,
+  followupOffer,
+  supportsFollowup,
+  followupsSupportedInstallation,
+} from "./aiVisibilityFollowupConfig";
 import { AiVisibilityRepository as repo } from "../repositories/AiVisibilityRepository";
 import {
   aiEngineUsesModelApi,
@@ -62,10 +68,33 @@ export async function getTracker(input: {
     note: AI_ENGINE_NOTES[engine],
     modelApi: aiEngineUsesModelApi(engine),
   }));
-  const providerConfigured = !!providerKey;
+  const market = config?.tracker ?? project;
+  const country = market ? await followupMarket(market) : null;
+  const followupAvailability = (await followupsSupportedInstallation())
+    ? await Promise.all(
+        aiEngineSchema.options.filter(supportsFollowup).map(async (engine) => {
+          const offer = country ? await followupOffer(engine, country) : null;
+          const reason = offer
+            ? offer.reason
+            : "Explanations are not enabled for this country and language.";
+          return { engine, available: reason === null, reason };
+        }),
+      )
+    : undefined;
+  const selected = config ? trackerEngines(config.tracker) : [];
+  const providerConfigured = config?.tracker.followupsEnabled
+    ? selected.every((engine) =>
+        supportsFollowup(engine)
+          ? followupAvailability?.some(
+              (entry) => entry.engine === engine && entry.available,
+            )
+          : providerKey,
+      )
+    : !!providerKey;
   if (!config)
     return {
       configured: false,
+      followupAvailability,
       tracker: null,
       topics: [],
       prompts: [],
@@ -78,10 +107,16 @@ export async function getTracker(input: {
   const { tracker } = config;
   return {
     configured: true,
+    followupAvailability,
     tracker: {
       id: tracker.id,
       projectId: tracker.projectId,
       enabled: tracker.enabled,
+      followupsEnabled: tracker.followupsEnabled,
+      followupsMaxCostUsd:
+        tracker.followupsMaxCostMicros == null
+          ? null
+          : tracker.followupsMaxCostMicros / 1e6,
       locationCode: tracker.locationCode,
       languageCode: tracker.languageCode,
       scheduleInterval: tracker.scheduleInterval,

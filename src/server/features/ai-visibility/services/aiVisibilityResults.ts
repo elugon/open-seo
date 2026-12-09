@@ -5,6 +5,7 @@ import {
 } from "@/shared/ai-visibility-results";
 import type {
   AiAnswer,
+  AiFollowup,
   AiObservationRow,
   AiResults,
   AiRun,
@@ -24,6 +25,12 @@ import {
 import type { ObservationWithPrompt } from "../repositories/AiVisibilityRepository";
 import { markdownToText } from "../providers/dataforseoEvidence";
 import { AiVisibilityError, publicAiAnswerError } from "./aiVisibilityErrors";
+import { pageAiAnswer } from "./aiVisibilityAnswerPage";
+import {
+  getConversationDetails,
+  addConversationProgress,
+  runWithConversationCosts,
+} from "./aiVisibilityConversationReads";
 import {
   aiBrandNames,
   aiMentionSpans,
@@ -67,6 +74,7 @@ function rowsFor(
     topic: o.topic,
     branded: o.branded,
     engine: o.engine,
+    methodology: o.methodology,
     status: o.status,
     answerStatus:
       o.status !== "completed"
@@ -185,7 +193,8 @@ function resultPage(
 
 export async function loadAiResults(input: AiResultsInput): Promise<AiResults> {
   const { result } = await loadAiResultSet(input);
-  return resultPage(result, input);
+  const page = resultPage(result, input);
+  return { ...page, ...(await addConversationProgress(page.run, page.rows)) };
 }
 
 /**
@@ -196,18 +205,19 @@ export async function loadAiPageResults(input: AiPageResultsInput) {
   const { result, runs } = await loadAiResultSet(input);
   return {
     ...result,
-    rows: result.rows.slice(0, input.limit),
+    ...(await addConversationProgress(
+      result.run,
+      result.rows.slice(0, input.limit),
+    )),
     historyRuns: input.includeHistory
       ? runs.map(({ id, createdAt, trigger }) => ({ id, createdAt, trigger }))
       : [],
   };
 }
 
-const ANSWER_LIMIT = 24_000;
-
 export async function loadAiAnswer(
-  input: { projectId: string; observationId: string },
-  { full = false } = {},
+  input: { projectId: string; observationId: string; cursor?: string | null },
+  { full = false, maxPageChars = Infinity } = {},
 ): Promise<AiAnswer> {
   const observation = await repo.getObservation(input.observationId);
   const run = observation
@@ -218,12 +228,18 @@ export async function loadAiAnswer(
       "ANSWER_NOT_FOUND",
       "This answer is not available in the selected project.",
     );
-  return answerView(
+  const ids = [observation.id];
+  const [evidence, followups] = await Promise.all([
+    repo.getEvidence(ids),
+    getConversationDetails(ids),
+  ]);
+  const answer = answerView(
     observation,
     run,
-    await repo.getEvidence([observation.id]),
-    full,
+    evidence,
+    followups.get(observation.id),
   );
+  return full ? answer : pageAiAnswer(answer, input.cursor, maxPageChars);
 }
 
 /** Every answer of one run in full, from a single result-set read. */
@@ -233,38 +249,43 @@ export async function loadAiFullAnswers(input: AiResultsInput) {
   const matches = groupByProp(evidence.matches, "observationId");
   // Rows carry the competitor-gap filter; observations do not.
   const rowIds = new Set(result.rows.map((row) => row.id));
+  const exportedObservations = observations.filter((o) => rowIds.has(o.id));
+  const [followups, runWithCosts] = await Promise.all([
+    getConversationDetails(exportedObservations.map(({ id }) => id)),
+    runWithConversationCosts(result.run),
+  ]);
   const answers = run
-    ? observations
-        .filter((observation) => rowIds.has(observation.id))
-        .map((observation) =>
-          answerView(
-            observation,
-            run,
-            {
-              sources: sources[observation.id] ?? [],
-              matches: matches[observation.id] ?? [],
-            },
-            true,
-          ),
-        )
+    ? exportedObservations.map((observation) =>
+        answerView(
+          observation,
+          run,
+          {
+            sources: sources[observation.id] ?? [],
+            matches: matches[observation.id] ?? [],
+          },
+          followups.get(observation.id),
+        ),
+      )
     : [];
-  return { result, answers };
+  return { result: { ...result, run: runWithCosts }, answers };
 }
 
 function answerView(
   observation: ObservationWithPrompt,
   run: RunRow,
   evidence: Evidence,
-  full: boolean,
+  followup?: AiFollowup,
 ): AiAnswer {
   const row = rowsFor([observation], evidence)[0];
+  if (followup) row.followupStatus = followup.status;
   const markdown = observation.answerMarkdown;
   const answerText = markdown ? markdownToText(markdown) : null;
-  const limit = full ? Infinity : ANSWER_LIMIT;
   return {
     observation: row,
-    answerText: answerText?.slice(0, limit) ?? null,
-    answerMarkdown: markdown?.slice(0, limit) ?? null,
+    answerText,
+    answerMarkdown: markdown,
+    ...(followup && { followup }),
+    nextCursor: null,
     sources: evidence.sources.map(({ url, domain, title, position }) => ({
       url,
       domain,
@@ -277,14 +298,12 @@ function answerView(
           .filter((b) => b.mentioned)
           .map((b) => ({
             domain: b.domain,
-            spans: aiMentionSpans(answerText, aiBrandNames(b)).filter(
-              (span) => span.end <= limit,
-            ),
+            spans: aiMentionSpans(answerText, aiBrandNames(b)),
           }))
       : [],
     requestedLocationCode: run.locationCode,
     requestedLanguageCode: run.languageCode,
-    truncated: (markdown?.length ?? 0) > limit,
+    truncated: false,
   };
 }
 

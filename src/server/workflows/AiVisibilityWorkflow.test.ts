@@ -8,14 +8,24 @@ const mocks = vi.hoisted(() => ({
   live: vi.fn(),
   model: vi.fn(),
   collect: vi.fn(),
+  collectConversations: vi.fn(),
+  expireConversations: vi.fn(),
   late: vi.fn(),
   settle: vi.fn(),
   finalize: vi.fn(),
   markFailed: vi.fn(),
-  sleep: vi.fn(),
+  sleep: vi.fn<WorkflowStep["sleep"]>(),
   sleepUntil: vi.fn(),
   steps: vi.fn(),
 }));
+vi.mock(
+  "@/server/features/ai-visibility/services/aiVisibilityConversations",
+  () => ({
+    collectAiConversationBatch: mocks.collectConversations,
+    expireAiConversations: mocks.expireConversations,
+  }),
+);
+
 vi.mock("cloudflare:workers", () => ({ WorkflowEntrypoint: vi.fn() }));
 vi.mock("@/server/features/ai-visibility/services/aiResearchKeywords", () => ({
   runAiResearchSetup: vi.fn(),
@@ -90,10 +100,56 @@ beforeEach(() => {
   });
   mocks.post.mockResolvedValue({ pending: [task], hold });
   mocks.collect.mockResolvedValue({ pending: [], retry: [] });
+  mocks.collectConversations.mockResolvedValue([]);
   mocks.late.mockResolvedValue([]);
 });
 
 describe("AI visibility workflow", () => {
+  describe("conversation collection", () => {
+    const ids = ["first", "second"];
+
+    beforeEach(() => {
+      mocks.prepare.mockResolvedValue({
+        batches: [],
+        modelBatches: [],
+        conversationIds: ids,
+      });
+    });
+
+    it("expires pending conversations after the twelfth round, before finalizing", async () => {
+      mocks.collectConversations.mockResolvedValue(ids);
+
+      await execute();
+
+      expect(mocks.collectConversations).toHaveBeenCalledTimes(12);
+      expect(mocks.sleep.mock.calls.map(([, duration]) => duration)).toEqual(
+        Array.from({ length: 11 }, () => "30 seconds"),
+      );
+      expect(mocks.expireConversations).toHaveBeenCalledExactlyOnceWith("run");
+      expect(
+        mocks.collectConversations.mock.invocationCallOrder[11],
+      ).toBeLessThan(mocks.expireConversations.mock.invocationCallOrder[0]);
+      expect(mocks.expireConversations).toHaveBeenCalledBefore(mocks.finalize);
+    });
+
+    it("retries every ID of a failed batch and stops polling when all answers arrive", async () => {
+      mocks.collectConversations
+        .mockRejectedValueOnce(new Error("batch interrupted"))
+        .mockResolvedValueOnce(["second"]);
+
+      await execute();
+
+      expect(mocks.collectConversations.mock.calls).toEqual([
+        ["run", ids],
+        ["run", ids],
+        ["run", ["second"]],
+      ]);
+      expect(mocks.sleep).toHaveBeenCalledTimes(2);
+      expect(mocks.expireConversations).toHaveBeenCalledExactlyOnceWith("run");
+      expect(mocks.finalize).toHaveBeenCalledExactlyOnceWith("run");
+    });
+  });
+
   it("posts each batch in a step that never retries, then collects and finalizes", async () => {
     await execute();
     expect(mocks.post).toHaveBeenCalledTimes(2);

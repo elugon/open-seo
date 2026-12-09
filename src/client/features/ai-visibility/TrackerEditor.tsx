@@ -86,6 +86,7 @@ export function TrackerEditor({
     : defaultMarket;
   const defaultDraft: TrackerDraft = {
     engines,
+    followupsEnabled: state.tracker?.followupsEnabled ?? false,
     ...(state.tracker
       ? {
           locationCode: state.tracker.locationCode,
@@ -120,6 +121,10 @@ export function TrackerEditor({
               engines: draft.engines,
               locationCode: draft.locationCode,
               languageCode: draft.languageCode,
+              ...(draft.followupsEnabled !==
+              Boolean(state.tracker?.followupsEnabled)
+                ? { followupsEnabled: draft.followupsEnabled }
+                : {}),
             }),
         prompts: adding
           ? draft.topic.prompts
@@ -182,15 +187,15 @@ export function TrackerEditor({
         {!adding && !review && schedule}
         {!state.providerConfigured && (
           <p className="rounded-lg bg-muted px-4 py-3 text-sm">
-            An administrator needs to configure the DataForSEO API key before we
-            can collect data.
+            {state.tracker?.followupsEnabled
+              ? "A provider needed for this tracker is unavailable. Review your settings for details."
+              : "An administrator needs to configure the DataForSEO API key before we can collect data."}
           </p>
         )}
         {review ? (
           <TrackerSetupReview
             review={review}
-            enabled={Boolean(state.tracker?.enabled)}
-            creating={!state.tracker}
+            tracker={state.tracker}
             pending={save.isPending}
             error={save.error}
             canSchedule={state.providerConfigured}
@@ -199,11 +204,9 @@ export function TrackerEditor({
               setReview(null);
               save.reset();
             }}
-            onSave={() =>
-              save.mutate({ accepted: review, scheduleWeekly: false })
-            }
-            onSaveAndSchedule={() =>
-              save.mutate({ accepted: review, scheduleWeekly: true })
+            onSave={(patch) => save.mutate({ patch, scheduleWeekly: false })}
+            onSaveAndSchedule={(patch) =>
+              save.mutate({ patch, scheduleWeekly: true })
             }
           />
         ) : (

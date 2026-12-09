@@ -67,8 +67,8 @@ const citationRate: Rate = (c) =>
   c.answers ? (c.citations / c.answers) * 100 : null;
 
 /**
- * A cell is one prompt, engine, collection market and own-brand identity.
- * New prompts, engines, markets or brand edits start new cells.
+ * A cell is one prompt, engine, collection market, own-brand identity and
+ * collection method. Changing any of them starts a new cell.
  */
 function cellKey(
   row: TrendRow,
@@ -81,6 +81,7 @@ function cellKey(
     run.languageCode,
     row.brandName,
     row.brandDomain,
+    row.methodology,
   ].join("|");
 }
 
@@ -181,6 +182,7 @@ export async function loadAiTrend(input: AiTrendInput): Promise<AiTrend> {
     current: { cells: new Map() as Cells, coverage: emptyCoverage() },
     previous: { cells: new Map() as Cells, coverage: emptyCoverage() },
   };
+  const methodologies = new Set<TrendRow["methodology"]>();
   const runRows = runs.map((run) => {
     const period = run.createdAt > split ? periods.current : periods.previous;
     const all = rowsByRun[run.id] ?? [];
@@ -191,6 +193,7 @@ export async function loadAiTrend(input: AiTrendInput): Promise<AiTrend> {
     addCoverage(period.coverage, rows);
     const keyed = rows.map((row) => ({ key: cellKey(row, run), row }));
     for (const { key, row } of keyed) {
+      methodologies.add(row.methodology);
       const cell = period.cells.get(key) ?? {
         engine: row.engine,
         ...emptyTally(),
@@ -226,6 +229,7 @@ export async function loadAiTrend(input: AiTrendInput): Promise<AiTrend> {
   return {
     days: input.days,
     comparison: status,
+    methodologies: [...methodologies],
     current: {
       start: split,
       end: new Date(end).toISOString(),

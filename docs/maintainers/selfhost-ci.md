@@ -23,3 +23,11 @@ Set `ENABLE_SELFHOST_DEPLOY` to `false` to stop scheduling new automatic deploys
 Before upgrading an existing deployment to the version with project permissions, configure the administrator emails, back up D1, and check the Alchemy plan as above. After deployment, sign in as an administrator and grant the planned assignments under **Settings → Users and permissions**. Verify an assigned and an unassigned project with a regular Access account.
 
 Before rolling back to a Worker version without project permissions, restrict the Cloudflare Access policy to the administrator. Earlier Worker versions give every admitted user access to the shared workspace. Keep the additive permissions table and its assignments in D1 so they are available when the new version is restored.
+
+## Enable AI visibility explanations
+
+The tracker can ask each selected ChatGPT, Gemini or Google AI Mode session a follow-up after the original prompt. Project settings remain opt-in. The application Worker reads the optional provider credentials and per-unit USD rates listed in [the self-host environment template](../../deploy/.env.selfhost.example). Set them in `SELFHOST_ENV` on this installation. Standalone reads the equivalent settings in [its environment template](../../deploy/standalone/.env.example).
+
+Leave `AI_FOLLOWUP_MARKETS` empty until the credentials, prices and both turns have been verified against the real providers. Validate a synthetic continuation and a representative prompt in each market before allowing its entry. Supported entries are `ES:es`, `DE:de`, `CH:de`, `GB:en`, `AU:en` and `US:en`. Use a comma-separated list. A project's administrator or collaborator can then approve an estimated per-run limit in tracking settings.
+
+To suspend collection for a market, remove it from `AI_FOLLOWUP_MARKETS`. A project's users can also disable explanations in tracking settings. Existing evidence stays readable. If a conversation needs reconciliation, compare the run and its usage with the provider's history before starting another paid check. The estimated equivalent of plan units and a confirmed provider invoice amount are distinct. DataForSEO engines without explanations continue on the previous measurement path.

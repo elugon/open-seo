@@ -1,7 +1,17 @@
 import { Loader2 } from "lucide-react";
 import { Button } from "@/client/components/ui/button";
 import { DialogFooter } from "@/client/components/ui/dialog";
-import { aiMarketLabel, type AiCostEstimate } from "@/shared/ai-visibility";
+import {
+  aiMarketLabel,
+  type AiCostEstimate,
+  type AiTracker,
+} from "@/shared/ai-visibility";
+import {
+  FollowupCapReview,
+  FollowupCostDetails,
+  followupCostApproval,
+  followupCostUsd,
+} from "./FollowupCostDetails";
 import { EngineLabel } from "./EngineLabel";
 import type { AiTrackerPatch } from "@/types/schemas/ai-visibility";
 import { AiQueryError, aiMoney } from "./shared";
@@ -13,8 +23,7 @@ export type TrackerSetupReviewData = {
 
 export function TrackerSetupReview({
   review,
-  enabled,
-  creating,
+  tracker,
   pending,
   error,
   canSchedule,
@@ -24,18 +33,23 @@ export function TrackerSetupReview({
   onSaveAndSchedule,
 }: {
   review: TrackerSetupReviewData;
-  enabled: boolean;
-  /** No tracker yet; saving creates one on the weekly schedule. */
-  creating: boolean;
+  tracker: AiTracker | null;
   pending: boolean;
   error: unknown;
   canSchedule: boolean;
   scheduling: boolean;
   onBack: () => void;
-  onSave: () => void;
-  onSaveAndSchedule: () => void;
+  onSave: (patch: AiTrackerPatch) => void;
+  onSaveAndSchedule: (patch: AiTrackerPatch) => void;
 }) {
+  const creating = !tracker;
+  const enabled = Boolean(tracker?.enabled);
   const paused = !enabled && !creating;
+  const approval = followupCostApproval(review.estimate, tracker, review.patch);
+  const acceptedPatch =
+    approval.approvedMax === undefined
+      ? review.patch
+      : { ...review.patch, followupsMaxCostUsd: approval.approvedMax };
   return (
     <div className="space-y-4">
       <p className="text-sm text-muted-foreground">
@@ -47,6 +61,14 @@ export function TrackerSetupReview({
             : "Track weekly to collect fresh answers once a week. A tracker that has never run on a schedule also runs its first check now."}
       </p>
       <dl className="grid grid-cols-2 gap-4 rounded-lg border p-4 text-sm border-border">
+        {review.patch.followupsEnabled !== undefined && (
+          <div>
+            <dt className="text-muted-foreground">AI explanations</dt>
+            <dd className="mt-1">
+              {review.patch.followupsEnabled ? "On" : "Off"}
+            </dd>
+          </div>
+        )}
         {review.patch.engines && (
           <div>
             <dt className="text-muted-foreground">Engines</dt>
@@ -101,13 +123,19 @@ export function TrackerSetupReview({
         <p>
           Each run collects <strong>{review.estimate.observations}</strong>{" "}
           {review.estimate.observations === 1 ? "answer" : "answers"} for{" "}
-          <strong>{aiMoney(review.estimate.costUsd)}</strong>
+          <strong>
+            {review.estimate.followupCount
+              ? followupCostUsd(review.estimate.costUsd)
+              : aiMoney(review.estimate.costUsd)}
+          </strong>
         </p>
         <p>
           <strong>{aiMoney(review.estimate.monthlyCostUsd)}</strong> estimated
           per month if it runs {review.estimate.scheduleInterval}.
         </p>
       </div>
+      <FollowupCostDetails estimate={review.estimate} />
+      <FollowupCapReview approval={approval} />
       {!!error && <AiQueryError error={error} />}
       <DialogFooter>
         <Button
@@ -121,30 +149,37 @@ export function TrackerSetupReview({
         <Button
           type="button"
           variant={paused ? "secondary" : "default"}
-          disabled={pending}
-          onClick={onSave}
+          disabled={pending || approval.blocked}
+          onClick={() => onSave(acceptedPatch)}
         >
           {pending && !scheduling && (
             <Loader2 className="size-4 animate-spin" />
           )}
-          {enabled
-            ? "Save reviewed changes"
-            : creating
-              ? "Save and track weekly"
-              : "Save as paused"}
+          {creating
+            ? "Save and track weekly"
+            : approval.approvedMax !== undefined
+              ? "Approve cost and save"
+              : enabled
+                ? "Save reviewed changes"
+                : "Save as paused"}
         </Button>
         {paused && (
           <Button
             type="button"
             disabled={
-              pending || !canSchedule || review.estimate.observations === 0
+              pending ||
+              approval.blocked ||
+              !canSchedule ||
+              review.estimate.observations === 0
             }
-            onClick={onSaveAndSchedule}
+            onClick={() => onSaveAndSchedule(acceptedPatch)}
           >
             {pending && scheduling && (
               <Loader2 className="size-4 animate-spin" />
             )}
-            Save and track weekly
+            {approval.approvedMax === undefined
+              ? "Save and track weekly"
+              : "Approve and track weekly"}
           </Button>
         )}
       </DialogFooter>

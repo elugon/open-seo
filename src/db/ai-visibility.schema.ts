@@ -32,6 +32,10 @@ export const aiTrackers = sqliteTable(
       .default(false),
     locationCode: integer("location_code").notNull().default(2840),
     languageCode: text("language_code").notNull().default("en"),
+    followupsEnabled: integer("followups_enabled", { mode: "boolean" })
+      .notNull()
+      .default(false),
+    followupsMaxCostMicros: integer("followups_max_cost_micros"),
     scheduleInterval: text("schedule_interval", {
       enum: ["daily", "weekly", "monthly"],
     })
@@ -121,6 +125,9 @@ export const aiObservations = sqliteTable(
       ],
     }).notNull(),
     // Whether the prompt names the project's own brand when the run started.
+    methodology: text("methodology", {
+      enum: ["brightdata", "apify", "serpapi"],
+    }),
     branded: integer("branded", { mode: "boolean" }).notNull(),
     status: text("status", { enum: ["pending", "completed", "failed"] })
       .notNull()
@@ -178,5 +185,67 @@ export const aiMatches = sqliteTable(
       t.observationId,
       t.domain,
     ),
+  ],
+);
+
+// Diagnostic evidence belongs to a capture and is excluded from visibility metrics.
+export const aiFollowups = sqliteTable("ai_followups", {
+  observationId: text("observation_id")
+    .primaryKey()
+    .references(() => aiObservations.id, { onDelete: "cascade" }),
+  prompt: text("prompt").notNull(),
+  version: integer("version").notNull(),
+  brandName: text("brand_name").notNull(),
+  brandDomain: text("brand_domain").notNull(),
+  priceMicros: integer("price_micros").notNull(),
+  status: text("status", {
+    enum: [
+      "pending",
+      "completed",
+      "failed",
+      "unavailable",
+      "reconciliation_required",
+    ],
+  })
+    .notNull()
+    .default("pending"),
+  answerMarkdown: text("answer_markdown"),
+  collectedAt: text("collected_at"),
+  error: text("error"),
+});
+
+export const aiFollowupSources = sqliteTable(
+  "ai_followup_sources",
+  {
+    id: text("id").primaryKey(),
+    observationId: text("observation_id")
+      .notNull()
+      .references(() => aiFollowups.observationId, { onDelete: "cascade" }),
+    url: text("url").notNull(),
+    domain: text("domain").notNull(),
+    title: text("title"),
+    position: integer("position").notNull(),
+  },
+  (t) => [index("ai_followup_sources_observation_idx").on(t.observationId)],
+);
+
+// The unique operation is claimed before any paid request. Receipts and
+// continuation tokens are runtime data and never part of a public DTO.
+export const aiFollowupOperations = sqliteTable(
+  "ai_followup_operations",
+  {
+    observationId: text("observation_id")
+      .notNull()
+      .references(() => aiFollowups.observationId, { onDelete: "cascade" }),
+    step: integer("step").notNull(),
+    receipt: text("receipt"),
+    continuationToken: text("continuation_token"),
+    startedAt: text("started_at").notNull(),
+    finalizedAt: text("finalized_at"),
+    units: integer("units"),
+    chargeMicros: integer("charge_micros"),
+  },
+  (t) => [
+    uniqueIndex("ai_followup_operations_slot_idx").on(t.observationId, t.step),
   ],
 );

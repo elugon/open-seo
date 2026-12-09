@@ -55,6 +55,21 @@ export const EXCLUDED_TABLES = new Set([
   "every_app_transfer_users",
 ]);
 
+// Keep historical usage, including unknown costs, without moving the means
+// to poll a provider or continue a conversation using the source account.
+const followupUsageColumns = new Set([
+  "observation_id",
+  "step",
+  "started_at",
+  "finalized_at",
+  "units",
+  "charge_micros",
+]);
+
+export function isMovableColumn(table: string, column: string): boolean {
+  return table !== "ai_followup_operations" || followupUsageColumns.has(column);
+}
+
 const transferUserSchema = z.object({
   id: z.string().min(1),
   email: z.string(),

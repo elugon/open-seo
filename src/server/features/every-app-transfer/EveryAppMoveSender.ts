@@ -13,6 +13,7 @@ import {
   EXCLUDED_TABLES,
   FILE_KEY_PARAM,
   FILE_METADATA_HEADER,
+  isMovableColumn,
   SCHEMA_VERSION,
   transferRefusalSchema,
   type TransferCommand,
@@ -244,14 +245,19 @@ async function sendRows(code: string, table: string, after: number) {
   }
   const columns = (
     await all<{ name: string }>("SELECT name FROM pragma_table_info(?)", table)
-  ).map((column) => column.name);
+  )
+    .map((column) => column.name)
+    .filter((name) => isMovableColumn(table, name));
   if (columns.length === 0) throw new Error(`Not a movable table: ${table}`);
+  const projection = columns
+    .map((name) => `"${name.replaceAll('"', '""')}"`)
+    .join(",");
   const deadline = Date.now() + STEP_BUDGET_MS;
   let cursor = after;
   let sent = 0;
   for (;;) {
     const rows = await all<Record<string, string | number | null>>(
-      `SELECT rowid AS move_rowid, * FROM "${table}" WHERE rowid > ? ORDER BY rowid LIMIT ?`,
+      `SELECT rowid AS move_rowid, ${projection} FROM "${table}" WHERE rowid > ? ORDER BY rowid LIMIT ?`,
       cursor,
       ROWS_PER_READ,
     );
