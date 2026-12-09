@@ -19,9 +19,9 @@ import type { AiTrackerPatch } from "@/types/schemas/ai-visibility";
 import type { AiPrompt, AiTrackerState } from "@/shared/ai-visibility";
 import { TopicField } from "./TopicField";
 import {
-  FollowupCapReview,
+  TrackerCapReview,
   FollowupCostDetails,
-  followupCostApproval,
+  reviewTrackerCost,
 } from "./FollowupCostDetails";
 import { AiLoading, AiQueryError, aiVisibilityKey } from "./shared";
 
@@ -45,7 +45,10 @@ export function TrackerPatchReview({
   onSaved: (state: AiTrackerState) => void;
 }) {
   const needsEstimate = Boolean(
-    state.tracker?.enabled || state.tracker?.followupsEnabled,
+    state.tracker?.enabled ||
+    state.tracker?.followupsEnabled ||
+    state.tracker?.geminiApiEnabled ||
+    patch.geminiApiEnabled,
   );
   const estimate = useQuery({
     queryKey: [...aiVisibilityKey(projectId), "changeEstimate", patch],
@@ -61,16 +64,14 @@ export function TrackerPatchReview({
     placeholderData: keepPreviousData,
   });
   const approval = estimate.data
-    ? followupCostApproval(estimate.data, state.tracker, patch)
+    ? reviewTrackerCost(estimate.data, state.tracker, patch)
     : undefined;
   const save = useMutation({
     mutationFn: () =>
       saveAiVisibilityTracker({
         data: {
           projectId,
-          ...patch,
-          followupsMaxCostUsd:
-            approval?.approvedMax ?? patch.followupsMaxCostUsd,
+          ...(approval?.patch ?? patch),
         },
       }),
     onSuccess: (result) => onSaved(result.state),
@@ -117,7 +118,7 @@ export function TrackerPatchReview({
         ) : (
           <>
             {estimate.data && <FollowupCostDetails estimate={estimate.data} />}
-            {approval && <FollowupCapReview approval={approval} />}
+            {approval && <TrackerCapReview approval={approval} />}
             {save.error && <AiQueryError error={save.error} />}
             <DialogFooter>
               <Button
@@ -137,9 +138,9 @@ export function TrackerPatchReview({
                 onClick={() => save.mutate()}
               >
                 {save.isPending && <Loader2 className="size-4 animate-spin" />}
-                {approval?.approvedMax === undefined
-                  ? "Save change"
-                  : "Approve cost and save"}
+                {approval?.needsApproval
+                  ? "Approve cost and save"
+                  : "Save change"}
               </Button>
             </DialogFooter>
           </>

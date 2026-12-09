@@ -74,9 +74,15 @@ export function TrackerEditor({
     ) ??
     state.topics[0] ??
     "";
-  const engines = state.engines.length
-    ? state.engines
-    : state.capabilities.slice(0, 1).map((capability) => capability.engine);
+  const trackedEngines = state.engines.filter(
+    (engine) => engine !== "gemini_api",
+  );
+  const engines = trackedEngines.length
+    ? trackedEngines
+    : state.capabilities
+        .filter(({ engine }) => engine !== "gemini_api")
+        .slice(0, 1)
+        .map(({ engine }) => engine);
   // A new tracker starts in the project's market when its engines support it.
   const newMarket = aiEnginesWithoutLocation(
     engines,
@@ -87,6 +93,7 @@ export function TrackerEditor({
   const defaultDraft: TrackerDraft = {
     engines,
     followupsEnabled: state.tracker?.followupsEnabled ?? false,
+    geminiApiEnabled: state.tracker?.geminiApiEnabled ?? false,
     ...(state.tracker
       ? {
           locationCode: state.tracker.locationCode,
@@ -124,6 +131,10 @@ export function TrackerEditor({
               ...(draft.followupsEnabled !==
               Boolean(state.tracker?.followupsEnabled)
                 ? { followupsEnabled: draft.followupsEnabled }
+                : {}),
+              ...(draft.geminiApiEnabled !==
+              Boolean(state.tracker?.geminiApiEnabled)
+                ? { geminiApiEnabled: draft.geminiApiEnabled }
                 : {}),
             }),
         prompts: adding
@@ -187,7 +198,7 @@ export function TrackerEditor({
         {!adding && !review && schedule}
         {!state.providerConfigured && (
           <p className="rounded-lg bg-muted px-4 py-3 text-sm">
-            {state.tracker?.followupsEnabled
+            {state.tracker?.followupsEnabled || state.tracker?.geminiApiEnabled
               ? "A provider needed for this tracker is unavailable. Review your settings for details."
               : "An administrator needs to configure the DataForSEO API key before we can collect data."}
           </p>

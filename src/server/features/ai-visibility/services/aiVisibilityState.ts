@@ -22,12 +22,13 @@ import {
 import { aiRunView } from "./aiVisibilityResults";
 import { reconcileAiRun } from "./aiVisibilityRuns";
 import { hasDataforseoAccess } from "@/server/lib/provider-access";
+import { getGeminiApiAccess } from "./aiVisibilityGeminiApiConfig";
 
 const CONSUMER_NOTE =
   "One consumer-site answer. Collects in any project market country except unsupportedLocationCodes.";
 const LIVE_NOTE =
   "One answer from the model's live API with web search, at live API pricing. Collects in any project market country except unsupportedLocationCodes.";
-const AI_ENGINE_NOTES: Record<AiEngine, string> = {
+const AI_ENGINE_NOTES: Record<Exclude<AiEngine, "gemini_api">, string> = {
   chatgpt: CONSUMER_NOTE,
   gemini: CONSUMER_NOTE,
   google_ai_overview:
@@ -60,17 +61,29 @@ export async function getTracker(input: {
   ]);
   const brands = project ? aiBrands(project, competitors) : [];
   const own = brands.find((b) => b.own);
-  const capabilities = aiEngineSchema.options.map((engine) => ({
-    engine,
-    label: AI_ENGINE_LABELS[engine],
-    unsupportedLocationCodes: [...AI_UNSUPPORTED_LOCATIONS[engine]],
-    maxPromptLength: 2000,
-    note: AI_ENGINE_NOTES[engine],
-    modelApi: aiEngineUsesModelApi(engine),
-  }));
+  const capabilities = aiEngineSchema.options
+    .filter((engine) => engine !== "gemini_api")
+    .map((engine) => ({
+      engine,
+      label: AI_ENGINE_LABELS[engine],
+      unsupportedLocationCodes: [...AI_UNSUPPORTED_LOCATIONS[engine]],
+      maxPromptLength: 2000,
+      note: AI_ENGINE_NOTES[engine],
+      modelApi: aiEngineUsesModelApi(engine),
+    }));
   const market = config?.tracker ?? project;
-  const country = market ? await followupMarket(market) : null;
-  const followupAvailability = (await followupsSupportedInstallation())
+  const supportedInstallation = await followupsSupportedInstallation();
+  const [country, geminiApiAccess] =
+    market && supportedInstallation
+      ? await Promise.all([followupMarket(market), getGeminiApiAccess(market)])
+      : [null, null];
+  const geminiApiAvailability = geminiApiAccess
+    ? {
+        available: geminiApiAccess.reason === null,
+        reason: geminiApiAccess.reason,
+      }
+    : undefined;
+  const followupAvailability = supportedInstallation
     ? await Promise.all(
         aiEngineSchema.options.filter(supportsFollowup).map(async (engine) => {
           const offer = country ? await followupOffer(engine, country) : null;
@@ -95,6 +108,7 @@ export async function getTracker(input: {
     return {
       configured: false,
       followupAvailability,
+      geminiApiAvailability,
       tracker: null,
       topics: [],
       prompts: [],
@@ -108,11 +122,17 @@ export async function getTracker(input: {
   return {
     configured: true,
     followupAvailability,
+    geminiApiAvailability,
     tracker: {
       id: tracker.id,
       projectId: tracker.projectId,
       enabled: tracker.enabled,
       followupsEnabled: tracker.followupsEnabled,
+      geminiApiEnabled: tracker.geminiApiEnabled,
+      geminiApiMaxCostUsd:
+        tracker.geminiApiMaxCostMicros == null
+          ? null
+          : tracker.geminiApiMaxCostMicros / 1e6,
       followupsMaxCostUsd:
         tracker.followupsMaxCostMicros == null
           ? null

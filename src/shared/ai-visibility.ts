@@ -1,13 +1,19 @@
-import {
-  getIsoCountryCode,
-  LOCATION_OPTIONS,
-  SERP_LANGUAGE_OPTIONS,
-} from "@/shared/keyword-locations";
-import { supportsWebSearchCountry } from "@/shared/prompt-search-countries";
+import type {
+  GeminiApiEstimate,
+  GeminiApiModelVerification,
+  GeminiApiProgress,
+} from "./ai-visibility-gemini-api";
+export {
+  AI_UNSUPPORTED_LOCATIONS,
+  aiCountryLabel,
+  aiEnginesWithoutLocation,
+  aiMarketLabel,
+} from "./ai-visibility-market";
 
 export type AiEngine =
   | "chatgpt"
   | "gemini"
+  | "gemini_api"
   | "google_ai_overview"
   | "google_ai_mode"
   | "claude"
@@ -15,6 +21,7 @@ export type AiEngine =
 export const AI_ENGINE_LABELS: Record<AiEngine, string> = {
   chatgpt: "ChatGPT",
   gemini: "Gemini",
+  gemini_api: "Gemini API · OpenRouter",
   google_ai_overview: "Google AI Overviews",
   google_ai_mode: "Google AI Mode",
   claude: "Claude",
@@ -102,7 +109,11 @@ export function aiBrandLabel(brand: Pick<AiBrand, "name" | "domain" | "own">) {
 }
 export const usdMicros = (usd: number) => Math.round(usd * 1_000_000);
 
-export type AiFollowupProvider = "brightdata" | "apify" | "serpapi";
+export type AiFollowupProvider =
+  | "brightdata"
+  | "apify"
+  | "serpapi"
+  | "openrouter";
 export type AiFollowupStatus =
   | "pending"
   | "completed"
@@ -110,6 +121,7 @@ export type AiFollowupStatus =
   | "unavailable"
   | "reconciliation_required";
 export interface AiFollowup {
+  modelVerification?: GeminiApiModelVerification;
   status: AiFollowupStatus;
   provider: AiFollowupProvider;
   prompt: string;
@@ -125,13 +137,15 @@ export interface AiRunProviderUsage {
   estimatedUsd?: number;
   confirmedUnits: number;
   unknownOperations: number;
-  equivalentUsd: number;
+  equivalentUsd: number | null;
   confirmedChargeUsd: number | null;
 }
 
 export interface AiTracker {
   followupsEnabled?: boolean;
   followupsMaxCostUsd?: number | null;
+  geminiApiEnabled?: boolean;
+  geminiApiMaxCostUsd?: number | null;
   id: string;
   projectId: string;
   enabled: boolean;
@@ -153,6 +167,7 @@ export interface AiCapability {
   modelApi: boolean;
 }
 export interface AiRun {
+  geminiApi?: GeminiApiProgress;
   followups?: {
     expected: number;
     pending: number;
@@ -174,6 +189,7 @@ export interface AiRun {
   pollAfterSeconds: number;
 }
 export interface AiTrackerState {
+  geminiApiAvailability?: { available: boolean; reason: string | null };
   followupAvailability?: {
     engine: AiEngine;
     available: boolean;
@@ -210,6 +226,7 @@ export interface AiPromptResearchResult {
   prompts: AiResearchedPrompt[];
 }
 export interface AiCostEstimate {
+  geminiApi?: GeminiApiEstimate;
   followupCount?: number;
   followupsReady?: boolean;
   providerBreakdown?: {
@@ -221,6 +238,7 @@ export interface AiCostEstimate {
     unit: string;
     scheduledUsd: number;
     manualUsd: number;
+    searchUsd?: number;
   }[];
   promptCount: number;
   engineCount: number;
@@ -399,35 +417,6 @@ export interface AiTrend {
   }[];
 }
 
-/**
- * Countries from the shared market list that DataForSEO cannot collect for an
- * engine. Keep in sync with each engine's DataForSEO locations endpoint.
- */
-export const AI_UNSUPPORTED_LOCATIONS: Record<AiEngine, readonly number[]> = {
-  chatgpt: [
-    2016, 2162, 2166, 2184, 2275, 2316, 2344, 2446, 2531, 2534, 2535, 2570,
-    2574, 2580, 2612, 2772, 2831, 2832, 2833, 2862,
-  ],
-  gemini: [],
-  google_ai_overview: [],
-  // AI Mode has no locations endpoint of its own. Every country and language
-  // in the shared market list had returned an answer by 2026-11-13.
-  google_ai_mode: [],
-  claude: liveUnsupportedLocations("claude"),
-  perplexity: liveUnsupportedLocations("perplexity"),
-};
-
-/** Countries a live engine's web search does not accept. */
-function liveUnsupportedLocations(engine: AiModelApiEngine): number[] {
-  return LOCATION_OPTIONS.filter(
-    (option) =>
-      !supportsWebSearchCountry(
-        engine,
-        getIsoCountryCode(option.code).toUpperCase(),
-      ),
-  ).map((option) => option.code);
-}
-
 /** "In progress" while a collection is unfinished. */
 export function aiObservationStatusLabel(status: AiObservationStatus): string {
   return status === "pending" ? "In progress" : status;
@@ -438,32 +427,4 @@ export function aiNoAnswerLabel(engine: AiEngine): string {
   return engine === "google_ai_overview"
     ? "No AI Overview shown"
     : "No substantive answer";
-}
-
-/** The selected engines that cannot collect in this country. */
-export function aiEnginesWithoutLocation(
-  engines: readonly AiEngine[],
-  locationCode: number,
-): AiEngine[] {
-  return engines.filter((engine) =>
-    AI_UNSUPPORTED_LOCATIONS[engine].includes(locationCode),
-  );
-}
-
-export function aiCountryLabel(locationCode: number): string {
-  return (
-    LOCATION_OPTIONS.find((option) => option.code === locationCode)?.label ??
-    `Location ${locationCode}`
-  );
-}
-
-/** "Bulgaria · Bulgarian" */
-export function aiMarketLabel(market: {
-  locationCode: number;
-  languageCode: string;
-}): string {
-  const language =
-    SERP_LANGUAGE_OPTIONS.find((option) => option.code === market.languageCode)
-      ?.label ?? market.languageCode;
-  return `${aiCountryLabel(market.locationCode)} · ${language}`;
 }

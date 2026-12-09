@@ -91,18 +91,26 @@ export async function prepareAiRun(runId: string): Promise<
   // guarded write also catches a cleanup that lands after this read.
   if (!run || !(await repo.updateActiveRun(runId, { status: "running" })))
     throw new NonRetryableError(`Run ${runId} is no longer active.`);
-  const pending = (await repo.getObservations([runId])).filter(
-    (row) => row.status === "pending",
-  );
+  const observations = await repo.getObservations([runId]);
+  const pending = observations.filter((row) => row.status === "pending");
   const live =
     run.trigger === "manual" ||
-    (run.trigger === "baseline" && !pending.some((row) => row.methodology));
+    (run.trigger === "baseline" &&
+      !pending.some(
+        (row) => row.methodology && row.methodology !== "openrouter",
+      ));
   const market = {
     locationCode: run.locationCode,
     languageCode: run.languageCode,
   };
-  const conversationIds = pending
-    .filter((row) => row.methodology)
+  // Gemini's first turn can be durable while its second operation is pending.
+  const conversationIds = observations
+    .filter(
+      (row) =>
+        row.methodology &&
+        (row.status === "pending" ||
+          (row.status === "completed" && row.methodology === "openrouter")),
+    )
     .map((row) => row.id);
   const conversationPlan = conversationIds.length ? { conversationIds } : {};
   const tasks = pending

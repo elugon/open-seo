@@ -10,6 +10,7 @@ import {
   aiSources,
   aiMatches,
   aiFollowups,
+  aiFollowupOperations,
   projects,
   projectCompetitors,
 } from "@/db/schema";
@@ -41,12 +42,12 @@ async function createRun(
   await runBatch((tx) => [
     tx.insert(aiRuns).values(run),
     // A full tracker is 1,800 answers, too many for one statement each. D1
-    // allows 100 bound parameters per statement: 6 per answer, with the
-    // status default.
-    ...chunk(observations, 14).map((rows) =>
+    // allows 100 bound parameters per statement. Unavailable pilot rows
+    // also bind the provider, status and error.
+    ...chunk(observations, 10).map((rows) =>
       tx.insert(aiObservations).values(rows),
     ),
-    ...chunk(followups, 12).map((rows) => tx.insert(aiFollowups).values(rows)),
+    ...chunk(followups, 10).map((rows) => tx.insert(aiFollowups).values(rows)),
   ]);
 }
 
@@ -196,7 +197,16 @@ async function persistAnswer(input: {
   values: Partial<ObservationRow>;
   sources: (typeof aiSources.$inferInsert)[];
   matches: (typeof aiMatches.$inferInsert)[];
+  firstConversationTurn?: {
+    operation: Pick<
+      typeof aiFollowupOperations.$inferSelect,
+      "finalizedAt" | "receipt" | "units" | "chargeMicros" | "contextJson"
+    >;
+    model: string | null;
+    provider: string | null;
+  };
 }) {
+  const turn = input.firstConversationTurn;
   await runBatch((tx) => [
     tx
       .delete(aiSources)
@@ -218,6 +228,27 @@ async function persistAnswer(input: {
       .update(aiObservations)
       .set(input.values)
       .where(eq(aiObservations.id, input.observationId)),
+    ...(turn
+      ? [
+          tx
+            .update(aiFollowupOperations)
+            .set(turn.operation)
+            .where(
+              and(
+                eq(aiFollowupOperations.observationId, input.observationId),
+                eq(aiFollowupOperations.step, 1),
+                isNull(aiFollowupOperations.finalizedAt),
+              ),
+            ),
+          tx
+            .update(aiFollowups)
+            .set({
+              originalModel: turn.model,
+              originalProvider: turn.provider,
+            })
+            .where(eq(aiFollowups.observationId, input.observationId)),
+        ]
+      : []),
   ]);
 }
 

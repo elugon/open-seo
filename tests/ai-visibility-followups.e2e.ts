@@ -7,6 +7,10 @@ import {
   type APIRequestContext,
 } from "@playwright/test";
 import { z } from "zod";
+import {
+  geminiApiFixtureStatements,
+  verifyGeminiApiPilot,
+} from "./ai-visibility-gemini-api-fixture";
 import { createApiKey } from "./mcp-isolation/auth";
 import { callTool, structured, type Credential } from "./mcp-isolation/mcp";
 import { createdProjectSchema } from "./mcp-isolation/schemas";
@@ -147,8 +151,9 @@ test.beforeAll(async ({ playwright, baseURL }) => {
     "--command",
     [
       `INSERT INTO ai_runs (id, tracker_id, project_id, trigger, status, location_code, language_code, created_at, completed_at)
-     VALUES ('${runId}', '${state.tracker.id}', '${projectId}', 'manual', 'completed', 2840, 'en', '${now}', '${now}')`,
+     VALUES ('${runId}', '${state.tracker.id}', '${projectId}', 'manual', 'completed', 2724, 'es', '${now}', '${now}')`,
       ...inserts,
+      ...geminiApiFixtureStatements({ runId, promptId, question, now }),
     ].join(";"),
   ]);
 });
@@ -193,10 +198,10 @@ test("MCP reports diagnostic status and usage separately from original answers",
   const run = await ownerCall("get_ai_visibility_run", { runId });
   expect(run.structuredContent).toMatchObject({
     data: {
-      completed: 3,
+      completed: 4,
       followups: {
-        expected: 3,
-        completed: 2,
+        expected: 4,
+        completed: 3,
         failed: 0,
         pending: 0,
         unavailable: 1,
@@ -251,7 +256,7 @@ test("the tracker displays a finished run's explanations and usage on first load
     const status = page
       .locator('[aria-live="polite"][aria-atomic="true"]')
       .filter({
-        hasText: "AI explanations · 2 of 3 collected · 1 unavailable",
+        hasText: "AI explanations · 3 of 4 collected · 1 unavailable",
       });
     await expect(status).toBeVisible();
     await page.getByText("Provider usage", { exact: true }).click();
@@ -368,4 +373,20 @@ test("a second workspace cannot read the owner's follow-up by either project ID 
   } finally {
     await context.close();
   }
+});
+
+test("Gemini API keeps web coverage separate and exposes the verified explanation and actual cost", async ({
+  browser,
+  baseURL,
+}) => {
+  await verifyGeminiApiPilot({
+    browser,
+    baseURL,
+    ownerCall,
+    storageState: await owner.api.storageState(),
+    projectId,
+    prompt,
+    runId,
+    question,
+  });
 });

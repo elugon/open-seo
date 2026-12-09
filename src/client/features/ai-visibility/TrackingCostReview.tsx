@@ -21,6 +21,7 @@ import {
 } from "@/serverFunctions/ai-visibility";
 import {
   aiLiveRunDuration,
+  type AiCostEstimate,
   type AiRun,
   type AiScheduleInterval,
   type AiTracker,
@@ -121,14 +122,10 @@ export function TrackingCostReview({
     }),
     placeholderData: keepPreviousData,
   });
+  const scheduling = mode === "schedule";
   const cost = estimate.data;
-  // Run now collects live answers; scheduled runs use the cheaper queue.
-  const runCostUsd =
-    (mode === "check" ? cost?.runNowCostUsd : cost?.costUsd) ?? 0;
-  const overScheduledCap =
-    mode === "schedule" &&
-    Boolean(tracker.followupsEnabled) &&
-    runCostUsd > (tracker.followupsMaxCostUsd ?? 0);
+  const { overScheduledCap, pilotBlocked, plannedCostUsd, legacyReady } =
+    reviewCostDecision(cost, tracker, mode);
   const start = useMutation({
     mutationFn: async () => {
       if (!cost) throw new Error("Review the estimate before starting.");
@@ -185,8 +182,9 @@ export function TrackingCostReview({
               estimate.isFetching ||
               start.isPending ||
               cost.observations === 0 ||
-              cost.followupsReady === false ||
-              overScheduledCap
+              legacyReady === false ||
+              overScheduledCap ||
+              (mode === "check" && pilotBlocked)
             }
             onClick={() => start.mutate()}
           >
@@ -228,20 +226,20 @@ export function TrackingCostReview({
             )}
             <Field>
               <FieldLabel>
-                {mode === "schedule"
-                  ? "Estimated cost per run"
-                  : "Estimated cost"}
+                {scheduling ? "Estimated cost per run" : "Estimated cost"}
               </FieldLabel>
               <span className="text-2xl font-semibold tabular-nums">
-                {cost.followupCount
-                  ? followupCostUsd(runCostUsd)
-                  : aiMoney(runCostUsd)}
+                {cost.followupCount || cost.geminiApi
+                  ? followupCostUsd(plannedCostUsd)
+                  : aiMoney(plannedCostUsd)}
               </span>
               <FieldDescription>
                 {/* No per-answer price: engines cost different amounts. */}
-                {`${cost.observations} ${cost.observations === 1 ? "answer" : "answers"}${mode === "schedule" ? ` · about ${aiMoney(cost.monthlyCostUsd)} a month (${cost.checksPerMonth} ${cost.checksPerMonth === 1 ? "run" : "runs"})` : cost.followupCount ? "" : ` · live answers, ready in ${aiLiveRunDuration(cost.observations)}`}`}
+                {scheduling && pilotBlocked
+                  ? "Web-tracking estimate while Gemini API is unavailable."
+                  : `${cost.observations} ${cost.observations === 1 ? "answer" : "answers"}${scheduling ? ` · about ${aiMoney(cost.monthlyCostUsd)} a month (${cost.checksPerMonth} ${cost.checksPerMonth === 1 ? "run" : "runs"})` : cost.followupCount ? "" : ` · live answers, ready in ${aiLiveRunDuration(cost.observations)}`}`}
               </FieldDescription>
-              {mode === "schedule" &&
+              {scheduling &&
                 tracker.followupsEnabled &&
                 tracker.followupsMaxCostUsd != null && (
                   <FieldDescription>
@@ -250,14 +248,21 @@ export function TrackingCostReview({
                   </FieldDescription>
                 )}
               {/* Pausing keeps the next check, so only a tracker never scheduled has none. */}
-              {mode === "check" && tracker.nextCheckAt && (
+              {!scheduling && tracker.nextCheckAt && (
                 <FieldDescription>
                   Your scheduled tracking doesn't change.
                 </FieldDescription>
               )}
             </Field>
             <FollowupCostDetails estimate={cost} manual={mode === "check"} />
-            {overScheduledCap && cost.followupsReady !== false && (
+            {pilotBlocked && (
+              <p className="text-sm text-muted-foreground">
+                {mode === "schedule"
+                  ? "Scheduled runs can still collect your web-tracking answers while Gemini API is unavailable or exceeds its approved cost."
+                  : "Review Gemini API availability and its approved cost in Tracking settings before starting this check."}
+              </p>
+            )}
+            {overScheduledCap && legacyReady !== false && (
               <p className="text-sm text-muted-foreground">
                 Review and approve the new cost in Tracking settings before
                 scheduling this check.
@@ -269,4 +274,32 @@ export function TrackingCostReview({
       )}
     </FormDialog>
   );
+}
+
+function reviewCostDecision(
+  cost: AiCostEstimate | undefined,
+  tracker: AiTracker,
+  mode: "check" | "schedule",
+) {
+  // Run now collects live answers; scheduled runs use the cheaper queue.
+  const pilot = cost?.geminiApi;
+  const overScheduledCap =
+    mode === "schedule" &&
+    Boolean(tracker.followupsEnabled) &&
+    (pilot?.legacyScheduledUsd ?? cost?.costUsd ?? 0) >
+      (tracker.followupsMaxCostUsd ?? 0);
+  const pilotBlocked = Boolean(
+    tracker.geminiApiEnabled &&
+    (!pilot?.ready ||
+      pilot.estimatedUsd == null ||
+      pilot.estimatedUsd > (tracker.geminiApiMaxCostUsd ?? 0)),
+  );
+  const plannedCostUsd =
+    (mode === "check"
+      ? cost?.runNowCostUsd
+      : pilotBlocked
+        ? pilot?.legacyScheduledUsd
+        : cost?.costUsd) ?? 0;
+  const legacyReady = pilot?.legacyReady ?? cost?.followupsReady;
+  return { overScheduledCap, pilotBlocked, plannedCostUsd, legacyReady };
 }

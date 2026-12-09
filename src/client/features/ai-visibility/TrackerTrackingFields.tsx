@@ -21,6 +21,7 @@ export type TrackerDraft = {
   locationCode: number;
   languageCode: string;
   followupsEnabled: boolean;
+  geminiApiEnabled: boolean;
   engines: AiEngine[];
   topic: { name: string; prompts: string[] };
 };
@@ -42,11 +43,20 @@ export function TrackerTrackingFields({
   const country = aiCountryLabel(value.locationCode);
   const followupLabelId = useId();
   const followupHelpId = useId();
+  const geminiApiLabelId = useId();
+  const geminiApiHelpId = useId();
   const currentMarket =
     value.locationCode === state.tracker?.locationCode &&
     value.languageCode === state.tracker?.languageCode;
   const showFollowups =
     state.followupAvailability !== undefined || state.tracker?.followupsEnabled;
+  const showGeminiApi =
+    state.geminiApiAvailability !== undefined ||
+    state.tracker?.geminiApiEnabled;
+  const geminiApiReason =
+    currentMarket || !state.tracker
+      ? state.geminiApiAvailability?.reason
+      : null;
   const unavailableFollowups = currentMarket
     ? state.followupAvailability?.filter(
         ({ engine, available }) => value.engines.includes(engine) && !available,
@@ -132,12 +142,16 @@ export function TrackerTrackingFields({
       {engineGroup(
         "Scraped responses",
         "Answers as users see them in each AI app.",
-        state.capabilities.filter((capability) => !capability.modelApi),
+        state.capabilities.filter(
+          ({ engine, modelApi }) => engine !== "gemini_api" && !modelApi,
+        ),
       )}
       {engineGroup(
         "API responses",
         "Answers from each model's API, with web search.",
-        state.capabilities.filter((capability) => capability.modelApi),
+        state.capabilities.filter(
+          ({ engine, modelApi }) => engine !== "gemini_api" && modelApi,
+        ),
       )}
       <ProjectMarketFields
         value={value}
@@ -153,6 +167,39 @@ export function TrackerTrackingFields({
           })
         }
       />
+      {showGeminiApi && (
+        <div className="space-y-2 rounded-lg border border-border p-3">
+          <label className="flex items-start gap-3">
+            <Checkbox
+              className="mt-0.5"
+              aria-labelledby={geminiApiLabelId}
+              aria-describedby={geminiApiHelpId}
+              checked={value.geminiApiEnabled}
+              disabled={
+                disabled || Boolean(geminiApiReason && !value.geminiApiEnabled)
+              }
+              onCheckedChange={(checked) =>
+                onChange({ ...value, geminiApiEnabled: checked })
+              }
+            />
+            <span>
+              <span id={geminiApiLabelId} className="block text-sm font-medium">
+                <EngineLabel engine="gemini_api" />
+              </span>
+              <span
+                id={geminiApiHelpId}
+                className="block text-sm text-muted-foreground"
+              >
+                Collect a separate answer through OpenRouter and ask the same
+                Gemini model to explain it. Review the cost before saving.
+                {geminiApiReason && (
+                  <span className="mt-1 block text-xs">{geminiApiReason}</span>
+                )}
+              </span>
+            </span>
+          </label>
+        </div>
+      )}
       {showFollowups && (
         <div className="space-y-2 rounded-lg border border-border p-3">
           <label className="flex items-start gap-3">

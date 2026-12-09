@@ -31,3 +31,11 @@ The tracker can ask each selected ChatGPT, Gemini or Google AI Mode session a fo
 Leave `AI_FOLLOWUP_MARKETS` empty until the credentials, prices and both turns have been verified against the real providers. Validate a synthetic continuation and a representative prompt in each market before allowing its entry. Supported entries are `ES:es`, `DE:de`, `CH:de`, `GB:en`, `AU:en` and `US:en`. Use a comma-separated list. A project's administrator or collaborator can then approve an estimated per-run limit in tracking settings.
 
 To suspend collection for a market, remove it from `AI_FOLLOWUP_MARKETS`. A project's users can also disable explanations in tracking settings. Existing evidence stays readable. If a conversation needs reconciliation, compare the run and its usage with the provider's history before starting another paid check. The estimated equivalent of plan units and a confirmed provider invoice amount are distinct. DataForSEO engines without explanations continue on the previous measurement path.
+
+## Enable the Gemini API pilot
+
+The Gemini API switch in tracking settings uses the installation's existing OpenRouter connection. It is available for Spain in Spanish and is off by default. Existing Gemini web observations continue to come from DataForSEO. The API series is available through the Gemini API result filter and is excluded from default visibility rates.
+
+Before enabling a project, validate the pinned Gemini snapshot and Google AI Studio route with the operator's OpenRouter account. Run one synthetic pair whose follow-up must recover a detail from the first answer, then one representative pair. Check the returned model and provider on both turns, the initial search citations, and the billed usage. The search allowance in OpenSEO is an estimate because Google can make multiple native queries in one turn.
+
+Approve the Gemini API maximum in the tracker settings before enabling the pilot. Use the mixed quote for manual checks. Verify the first result and its provider usage through the MCP. If verification fails or spend is unexpected, turn off the pilot in the tracker. Existing results remain readable, and the web schedule continues.

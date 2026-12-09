@@ -67,6 +67,8 @@ const followupUsageColumns = new Set([
 ]);
 
 export function isMovableColumn(table: string, column: string): boolean {
+  if (table === "ai_followups" && column === "gemini_api_pricing_json")
+    return false;
   return table !== "ai_followup_operations" || followupUsageColumns.has(column);
 }
 

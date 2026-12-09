@@ -21,6 +21,7 @@ import {
   supportsFollowup,
 } from "./aiVisibilityFollowupConfig";
 import { aiBrands } from "./aiVisibilityConfiguration";
+import { collectGeminiApiPair } from "./aiVisibilityGeminiCollection";
 import { saveAiAnswer } from "./aiVisibilityAnswerEvidence";
 
 async function endFollowup(
@@ -169,12 +170,20 @@ async function collectOne(
     !observation ||
     observation.runId !== runId ||
     !followup ||
-    followup.status !== "pending" ||
-    !supportsFollowup(observation.engine)
+    followup.status !== "pending"
   )
     return false;
   const run = await repo.getRunInternal(runId);
   if (!run || run.status !== "running") return false;
+  if (observation.engine === "gemini_api")
+    return collectGeminiApiPair(
+      run,
+      followup,
+      observation.prompt,
+      brands,
+      first,
+    );
+  if (!supportsFollowup(observation.engine)) return false;
   const split = observation.engine === "google_ai_mode";
   const step = split && first?.finalizedAt && first.continuationToken ? 2 : 1;
   const prior = step === 1 ? first : await conversations.getOperation(id, step);

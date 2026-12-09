@@ -2,13 +2,17 @@ import { z } from "zod";
 import { AI_PROMPT_LIMIT } from "@/shared/ai-visibility";
 import { scheduleTimeSchema } from "./schedule-time";
 
-export const aiEngineSchema = z.enum([
+const trackingEngineSchema = z.enum([
   "chatgpt",
   "gemini",
   "google_ai_overview",
   "google_ai_mode",
   "claude",
   "perplexity",
+]);
+export const aiEngineSchema = z.enum([
+  ...trackingEngineSchema.options,
+  "gemini_api",
 ]);
 export const aiProjectSchema = z.object({ projectId: z.string().uuid() });
 const topicSchema = z.string().trim().min(1).max(100);
@@ -20,10 +24,24 @@ const scheduleIntervalSchema = z
 export const aiTrackerPatchSchema = z.object({
   followupsEnabled: z.boolean().optional(),
   followupsMaxCostUsd: z.number().positive().max(100).optional(),
+  geminiApiEnabled: z
+    .boolean()
+    .optional()
+    .describe(
+      "Collect separate two-turn Gemini API observations through OpenRouter. Web engines keep their existing tracking.",
+    ),
+  geminiApiMaxCostUsd: z
+    .number()
+    .positive()
+    .max(100)
+    .optional()
+    .describe(
+      "Approved maximum Gemini API cost per execution in USD, separate from the regular tracking cost.",
+    ),
   engines: z
-    .array(aiEngineSchema)
+    .array(trackingEngineSchema)
     .min(1)
-    .max(aiEngineSchema.options.length)
+    .max(trackingEngineSchema.options.length)
     .optional(),
   locationCode: z
     .number()
@@ -129,7 +147,7 @@ export const aiResultsSchema = aiProjectSchema.extend({
     .max(aiEngineSchema.options.length)
     .nullish()
     .describe(
-      "Omit or null for all engines in one call. Provide one or more engines for an explicitly requested subset, or an empty array for no engines. Do not make separate calls for each engine or use the string all.",
+      "Omit or null for regular tracking engines in one call. Include gemini_api to read the separate OpenRouter observations. An empty array selects no engines. Do not use the string all.",
     ),
   promptId: z
     .string()
@@ -185,6 +203,9 @@ export const aiAnswerSchema = aiProjectSchema.extend({
   observationId: z.string().uuid(),
 });
 export const aiExportSchema = aiResultsSchema.extend({
+  engines: aiResultsSchema.shape.engines.describe(
+    "Omit or null to export regular engines and Gemini API observations together. The default JSON coverage describes regular observations. Use an engine list for a narrower export.",
+  ),
   format: z.enum(["json", "csv"]).default("json"),
 });
 

@@ -11,6 +11,7 @@ async function revisionFor(answer: AiAnswer) {
     answer.answerMarkdown,
     answer.answerText,
     answer.followup?.answerMarkdown ?? null,
+    answer.followup?.modelVerification ?? null,
   ]);
   const digest = await crypto.subtle.digest(
     "SHA-256",

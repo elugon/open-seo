@@ -36,6 +36,10 @@ export const aiTrackers = sqliteTable(
       .notNull()
       .default(false),
     followupsMaxCostMicros: integer("followups_max_cost_micros"),
+    geminiApiEnabled: integer("gemini_api_enabled", { mode: "boolean" })
+      .notNull()
+      .default(false),
+    geminiApiMaxCostMicros: integer("gemini_api_max_cost_micros"),
     scheduleInterval: text("schedule_interval", {
       enum: ["daily", "weekly", "monthly"],
     })
@@ -118,6 +122,7 @@ export const aiObservations = sqliteTable(
       enum: [
         "chatgpt",
         "gemini",
+        "gemini_api",
         "google_ai_overview",
         "google_ai_mode",
         "claude",
@@ -126,7 +131,7 @@ export const aiObservations = sqliteTable(
     }).notNull(),
     // Whether the prompt names the project's own brand when the run started.
     methodology: text("methodology", {
-      enum: ["brightdata", "apify", "serpapi"],
+      enum: ["brightdata", "apify", "serpapi", "openrouter"],
     }),
     branded: integer("branded", { mode: "boolean" }).notNull(),
     status: text("status", { enum: ["pending", "completed", "failed"] })
@@ -198,6 +203,14 @@ export const aiFollowups = sqliteTable("ai_followups", {
   brandName: text("brand_name").notNull(),
   brandDomain: text("brand_domain").notNull(),
   priceMicros: integer("price_micros").notNull(),
+  geminiApiPricingJson: text("gemini_api_pricing_json"),
+  originalModel: text("original_model"),
+  originalProvider: text("original_model_provider"),
+  followupModel: text("followup_model"),
+  followupProvider: text("followup_model_provider"),
+  modelVerification: text("model_verification", {
+    enum: ["verified", "missing", "mismatch"],
+  }),
   status: text("status", {
     enum: [
       "pending",
@@ -230,7 +243,7 @@ export const aiFollowupSources = sqliteTable(
 );
 
 // The unique operation is claimed before any paid request. Receipts and
-// continuation tokens are runtime data and never part of a public DTO.
+// continuation data stay within the workflow and out of public DTOs.
 export const aiFollowupOperations = sqliteTable(
   "ai_followup_operations",
   {
@@ -240,6 +253,7 @@ export const aiFollowupOperations = sqliteTable(
     step: integer("step").notNull(),
     receipt: text("receipt"),
     continuationToken: text("continuation_token"),
+    contextJson: text("context_json"),
     startedAt: text("started_at").notNull(),
     finalizedAt: text("finalized_at"),
     units: integer("units"),
