@@ -1,5 +1,8 @@
 import { beforeEach, expect, it, vi } from "vitest";
-import { AiVisibilityRepository as repo } from "../repositories/AiVisibilityRepository";
+import {
+  AiVisibilityRepository as repo,
+  type RunRow,
+} from "../repositories/AiVisibilityRepository";
 import { ConversationProviderError } from "../providers/conversationProviders";
 import { normalizeAiAnswer } from "../providers/dataforseoEvidence";
 import type * as Gemini from "../providers/geminiApiConversation";
@@ -55,40 +58,44 @@ const explanation = normalizeAiAnswer(
   [{ url: "https://example.com/second" }],
 );
 
+const pricing = {
+  promptUsdPerToken: 0.000001,
+  completionUsdPerToken: 0.000002,
+  searchUsdPerRequest: 0.005,
+  searchAllowanceUsd: 0.015,
+  firstTurnMaxUsd: 0.04,
+  secondTurnMaxUsd: 0.02,
+  pairMaxUsd: 0.06,
+};
+const firstTurn = {
+  answer: original,
+  model,
+  provider,
+  costUsd: 0.03,
+  receipt: "turn-one",
+  continuationContext: "private-replay",
+  searchRequests: 1,
+};
+const secondTurn = {
+  answer: explanation,
+  model,
+  provider: "google-ai-studio",
+  costUsd: 0.01,
+  receipt: "turn-two",
+  searchRequests: 0,
+};
+
 beforeEach(async () => {
   await testDb.seedProject();
   workflow.get.mockResolvedValue({
     status: async () => ({ status: "running" }),
   });
-  quote.mockResolvedValue({
-    promptUsdPerToken: 0.000001,
-    completionUsdPerToken: 0.000002,
-    searchUsdPerRequest: 0.005,
-    searchAllowanceUsd: 0.015,
-    firstTurnMaxUsd: 0.04,
-    secondTurnMaxUsd: 0.02,
-    pairMaxUsd: 0.06,
-  });
-  first.mockResolvedValue({
-    answer: original,
-    model,
-    provider,
-    costUsd: 0.03,
-    receipt: "turn-one",
-    continuationContext: "private-replay",
-    searchRequests: 1,
-  });
-  second.mockResolvedValue({
-    answer: explanation,
-    model,
-    provider: "google-ai-studio",
-    costUsd: 0.01,
-    receipt: "turn-two",
-    searchRequests: 0,
-  });
+  quote.mockResolvedValue(pricing);
+  first.mockResolvedValue(firstTurn);
+  second.mockResolvedValue(secondTurn);
 });
 
-async function start(trigger: "manual" | "scheduled" = "manual", count = 1) {
+async function start(trigger: RunRow["trigger"] = "manual", count = 1) {
   const config = configuration({
     engines: ["chatgpt", "gemini", "google_ai_mode"],
     locationCode: 2724,
@@ -121,9 +128,11 @@ it("resumes the paid pair without duplicating either turn and only publishes ver
     sources: original.citations,
     followup: { answerMarkdown: null, status: "pending" },
   });
+  const { conversationIds: resumedIds = [] } = await prepareAiRun(run.id);
+  expect(resumedIds).toEqual([id]);
   await Promise.all([
-    collectAiConversationBatch(run.id, programIds),
-    collectAiConversationBatch(run.id, programIds),
+    collectAiConversationBatch(run.id, resumedIds),
+    collectAiConversationBatch(run.id, resumedIds),
   ]);
   expect(second).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({ context: "private-replay" }),
@@ -219,6 +228,34 @@ it.each([
   },
 );
 
+it.each([
+  { firstCharge: 0.015164, status: "completed", dispatched: 1 },
+  { firstCharge: 0.015165, status: "unavailable", dispatched: 0 },
+])(
+  "honors the second-turn reservation after charging $firstCharge for the first turn",
+  async ({ firstCharge, status, dispatched }) => {
+    quote.mockResolvedValueOnce({
+      ...pricing,
+      firstTurnMaxUsd: 0.015164,
+      secondTurnMaxUsd: 0.000246,
+      pairMaxUsd: 0.01541,
+    });
+    first.mockResolvedValueOnce({ ...firstTurn, costUsd: firstCharge });
+    second.mockResolvedValue({ ...secondTurn, costUsd: 0.000246 });
+
+    const { run, programIds } = await start();
+    await collectAiConversationBatch(run.id, programIds);
+    await collectAiConversationBatch(run.id, programIds);
+
+    expect(second).toHaveBeenCalledTimes(dispatched);
+    const answer = await loadAiAnswer({
+      projectId,
+      observationId: programIds[0],
+    });
+    expect(answer.followup?.status).toBe(status);
+  },
+);
+
 it("does not redispatch a turn after OpenRouter may have accepted it", async () => {
   const { run, programIds } = await start();
   second.mockRejectedValueOnce(new ConversationProviderError("ambiguous"));
@@ -230,6 +267,24 @@ it("does not redispatch a turn after OpenRouter may have accepted it", async () 
   ).toMatchObject({
     answerMarkdown: original.answerMarkdown,
     followup: { status: "reconciliation_required", answerMarkdown: null },
+  });
+});
+
+it("keeps web answers live in a baseline with a pending Gemini API conversation", async () => {
+  const { run, plan } = await start("baseline");
+  const [gemini] = (await repo.getObservations([run.id])).filter(
+    ({ engine }) => engine === "gemini_api",
+  );
+  expect(plan).toMatchObject({
+    live: true,
+    conversationIds: [gemini.id],
+    batches: [
+      [
+        { engine: "chatgpt" },
+        { engine: "gemini" },
+        { engine: "google_ai_mode" },
+      ],
+    ],
   });
 });
 

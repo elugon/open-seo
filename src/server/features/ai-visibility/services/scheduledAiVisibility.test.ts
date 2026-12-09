@@ -32,6 +32,21 @@ vi.mock("@/server/email/onboarding-drip", () => ({
   sendCreditsExhaustedEvent: vi.fn(),
 }));
 vi.mock("./aiVisibilityRetention", () => ({ pruneAiVisibility: vi.fn() }));
+vi.mock("@/server/lib/openrouter", () => ({
+  requireOpenRouterAccess: async () => ({ apiKey: "test-key" }),
+}));
+vi.mock(import("../providers/geminiApiConversation"), async (original) => ({
+  ...(await original()),
+  getGeminiApiPricing: async () => ({
+    promptUsdPerToken: 0.000001,
+    completionUsdPerToken: 0.000002,
+    searchUsdPerRequest: 0.005,
+    searchAllowanceUsd: 0.015,
+    firstTurnMaxUsd: 0.04,
+    secondTurnMaxUsd: 0.02,
+    pairMaxUsd: 0.06,
+  }),
+}));
 
 const due = "2026-09-01T06:00:00.000Z";
 async function dueTracker(projectId: string, paused: boolean) {
@@ -83,3 +98,48 @@ it("records a skipped check for credits on the tracker without starting it", asy
   );
   expect(await repo.listRuns("project")).toEqual([]);
 });
+
+it.each([
+  { geminiApiEnabled: true, firstCount: 800, secondCount: 0 },
+  { geminiApiEnabled: false, firstCount: 600, secondCount: 225 },
+])(
+  "counts Gemini API observations against the tick budget ($geminiApiEnabled)",
+  async ({ geminiApiEnabled, firstCount, secondCount }) => {
+    const laterDue = "2026-09-01T07:00:00.000Z";
+    const trackers = [
+      { id: "project", promptCount: 200, next: due },
+      { id: "paused-project", promptCount: 75, next: laterDue },
+    ];
+    for (const { id, promptCount, next } of trackers) {
+      const rows = configuration(
+        {
+          engines: ["chatgpt", "gemini", "google_ai_mode"],
+          locationCode: 2724,
+          languageCode: "es",
+          geminiApiEnabled,
+          geminiApiMaxCostUsd: 12,
+          prompts: Array.from({ length: promptCount }, (_, index) => ({
+            text: `¿Qué herramientas existen? Caso ${index + 1}`,
+          })),
+        },
+        id,
+      );
+      rows.tracker.nextCheckAt = next;
+      await repo.saveConfiguration(rows);
+    }
+
+    await runScheduledAiVisibility();
+
+    const [first, second] = await Promise.all(
+      trackers.map(async ({ id }) => {
+        const runs = await repo.listRuns(id);
+        return repo.getObservations(runs.map((run) => run.id));
+      }),
+    );
+    expect(first).toHaveLength(firstCount);
+    expect(second).toHaveLength(secondCount);
+    const next = (await repo.getTracker("paused-project"))?.nextCheckAt;
+    if (secondCount === 0) expect(next).toBe(laterDue);
+    else expect(next).not.toBe(laterDue);
+  },
+);

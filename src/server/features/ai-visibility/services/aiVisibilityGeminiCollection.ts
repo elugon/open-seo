@@ -132,8 +132,9 @@ export async function collectGeminiApiPair(
         "The first turn's charge is unknown. A second request was not sent.",
         "reconciliation_required",
       );
+    // The quote already rounds the second-turn reserve up to whole micros.
     if (
-      first.chargeMicros + Math.ceil(price.secondTurnMaxUsd * 1e6) >
+      first.chargeMicros + usdMicros(price.secondTurnMaxUsd) >
       followup.priceMicros
     )
       return stop(

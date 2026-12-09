@@ -58,6 +58,15 @@ function geminiApiCostApproval(
       error: null,
     };
   const amount = pilot?.estimatedUsd;
+  if (
+    amount === 0 &&
+    pilot?.observations === 0 &&
+    pilot.approvalRequired === false &&
+    tracker?.geminiApiEnabled &&
+    (tracker.geminiApiMaxCostUsd ?? 0) > 0
+  )
+    return { blocked: false, approvedMax: undefined, error: null };
+
   if (amount == null || amount <= 0)
     return {
       blocked: true,
