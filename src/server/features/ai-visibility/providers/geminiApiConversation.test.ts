@@ -59,6 +59,25 @@ const rates = {
   pairMaxUsd: 0.09,
 };
 const request = { access, price: rates, country: "ES", language: "es", prompt };
+const endpoint = {
+  name: `${provider} | ${model}`,
+  provider_name: provider,
+  status: 0,
+  tag: "google-ai-studio",
+  pricing: {
+    prompt: "0.00000075",
+    completion: "0.00000375",
+    web_search: "0.014",
+  },
+};
+const groundedEndpoint = {
+  ...endpoint,
+  native_tools: { "openrouter:web_search": { type: "google_search" } },
+};
+const redirect = {
+  status: 307,
+  headers: { Location: "https://example.com/redirect" },
+};
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -296,17 +315,6 @@ describe("Gemini API conversation", () => {
   });
 
   it("prices the dated standard endpoint only when it advertises native Google grounding", async () => {
-    const endpoint = {
-      name: `${provider} | ${model}`,
-      provider_name: provider,
-      status: 0,
-      tag: "google-ai-studio",
-      pricing: {
-        prompt: "0.00000075",
-        completion: "0.00000375",
-        web_search: "0.014",
-      },
-    };
     vi.stubGlobal(
       "fetch",
       vi
@@ -315,18 +323,7 @@ describe("Gemini API conversation", () => {
           Response.json({ data: { endpoints: [endpoint] } }),
         )
         .mockResolvedValueOnce(
-          Response.json({
-            data: {
-              endpoints: [
-                {
-                  ...endpoint,
-                  native_tools: {
-                    "openrouter:web_search": { type: "google_search" },
-                  },
-                },
-              ],
-            },
-          }),
+          Response.json({ data: { endpoints: [groundedEndpoint] } }),
         ),
     );
     expect(await getGeminiApiPricing(access)).toBeNull();
@@ -338,5 +335,44 @@ describe("Gemini API conversation", () => {
       secondTurnMaxUsd: 0.02304,
       pairMaxUsd: 0.081936,
     });
+  });
+
+  it("returns no quote when the OpenRouter catalog redirects", async () => {
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        Response.json({ data: { endpoints: [groundedEndpoint] } }, redirect),
+      );
+    vi.stubGlobal("fetch", fetch);
+
+    expect(await getGeminiApiPricing(access)).toBeNull();
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(
+      `https://openrouter.ai/api/v1/models/${model}/endpoints`,
+      expect.objectContaining({ method: "GET", redirect: "manual" }),
+    );
+  });
+
+  it("keeps a redirected generation ambiguous without a second request", async () => {
+    const fetch = vi.fn().mockResolvedValueOnce(
+      Response.json(
+        {
+          model,
+          provider,
+          status: "completed",
+          output: [original],
+          usage: { cost: 0.02 },
+        },
+        redirect,
+      ),
+    );
+    vi.stubGlobal("fetch", fetch);
+
+    await expect(startGeminiApiConversation(request)).rejects.toMatchObject({
+      kind: "ambiguous",
+    });
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(
+      "https://openrouter.ai/api/v1/responses",
+      expect.objectContaining({ method: "POST", redirect: "manual" }),
+    );
   });
 });
