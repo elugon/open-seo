@@ -248,9 +248,12 @@ test("the tracker displays a finished run's explanations and usage on first load
       .getByRole("dialog", { name: "One quick setup step" })
       .getByRole("button", { name: "Dismiss" })
       .click();
-    await expect(
-      page.getByText("AI explanations · 2 of 3 collected · 1 unavailable"),
-    ).toBeVisible();
+    const status = page
+      .locator('[aria-live="polite"][aria-atomic="true"]')
+      .filter({
+        hasText: "AI explanations · 2 of 3 collected · 1 unavailable",
+      });
+    await expect(status).toBeVisible();
     await page.getByText("Provider usage", { exact: true }).click();
     await expect(
       page.getByText("2 of 2 estimated answers confirmed"),

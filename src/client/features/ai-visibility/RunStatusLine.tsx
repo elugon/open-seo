@@ -14,9 +14,9 @@ export function RunStatusLine({
 }) {
   const pending = run?.status === "running" || run?.status === "queued";
   const followups = run?.followups;
-  if (!run && !tracker?.enabled) return null;
+  const showStatus = Boolean(run || tracker?.enabled);
   return (
-    <div className="space-y-1.5">
+    <div className={showStatus ? "flex flex-col gap-1.5" : "sr-only"}>
       {run && pending ? (
         <>
           <p className="flex items-center gap-2 text-xs text-muted-foreground">
@@ -28,7 +28,7 @@ export function RunStatusLine({
             max={run.expected || 1}
           />
         </>
-      ) : (
+      ) : showStatus ? (
         <p className="text-xs text-muted-foreground">
           {[
             run && `Updated ${aiDate(run.completedAt ?? run.createdAt)}`,
@@ -37,19 +37,25 @@ export function RunStatusLine({
             .filter(Boolean)
             .join(" · ")}
         </p>
-      )}
-      {!!followups?.expected && (
-        <p className="text-xs text-muted-foreground">
-          AI explanations · {followups.completed} of {followups.expected}{" "}
-          collected
-          {followups.pending > 0 && ` · ${followups.pending} pending`}
-          {followups.failed > 0 && ` · ${followups.failed} failed`}
-          {followups.unavailable > 0 &&
-            ` · ${followups.unavailable} unavailable`}
-          {followups.unconfirmed > 0 &&
-            ` · ${followups.unconfirmed} unconfirmed`}
-        </p>
-      )}
+      ) : null}
+      <p
+        aria-live="polite"
+        aria-atomic="true"
+        className="text-xs text-muted-foreground empty:sr-only"
+      >
+        {!!followups?.expected && (
+          <>
+            AI explanations · {followups.completed} of {followups.expected}{" "}
+            collected
+            {followups.pending > 0 && ` · ${followups.pending} pending`}
+            {followups.failed > 0 && ` · ${followups.failed} failed`}
+            {followups.unavailable > 0 &&
+              ` · ${followups.unavailable} unavailable`}
+            {followups.unconfirmed > 0 &&
+              ` · ${followups.unconfirmed} unconfirmed`}
+          </>
+        )}
+      </p>
       {!!run?.usage?.length && (
         <details className="text-xs text-muted-foreground">
           <summary className="w-fit cursor-pointer font-medium">

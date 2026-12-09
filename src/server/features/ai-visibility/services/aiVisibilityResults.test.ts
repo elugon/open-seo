@@ -160,16 +160,6 @@ describe("AI visibility results", () => {
       sources: [{ url: "https://openseo.so/" }],
     });
     expect(first.nextCursor).toBeTruthy();
-    let retained = first.followup?.answerMarkdown ?? "";
-    let cursor = first.nextCursor;
-    for (let pages = 0; cursor && pages < 10; pages++) {
-      const page = await loadAiAnswer({ projectId, observationId, cursor });
-      retained += page.followup?.answerMarkdown ?? "";
-      cursor = page.nextCursor;
-    }
-    expect(cursor).toBeNull();
-    expect(retained).toBe(followupMarkdown);
-
     await exportAiData({ ...input, format: "json" }, "https://app.openseo.so");
     const [, body] = r2Put.mock.calls[0];
     expect(JSON.parse(body)).toMatchObject({
@@ -186,31 +176,39 @@ describe("AI visibility results", () => {
     );
   });
 
-  it("keeps escape-heavy answer pages intact after SAM serializes them", async () => {
-    const markdown = '"\n'.repeat(15_000);
+  it("keeps Unicode pairs intact with staggered cuts and escaping", async () => {
+    const prefix = '"\n'.repeat(3_999);
+    const markdown = `${prefix}x😀b${'"\n😀'.repeat(5_000)}`;
+    const explanation = markdown.replace("x😀b", "😀bc");
     const runId = await seedRun("baseline", [{ markdown }]);
     const observationId = `${runId}:prompt-0`;
-    await seedFollowup(observationId, markdown);
-
+    await seedFollowup(observationId, explanation);
+    expect(await loadAiAnswer({ projectId, observationId })).toMatchObject({
+      answerText: `${prefix}x`,
+      followup: { answerMarkdown: `${prefix}😀` },
+    });
     let cursor: string | null | undefined;
-    let retained = "";
+    const retained = { plain: "", markdown: "", followup: "" };
     const meta = { projectId };
     for (let pages = 0; pages < 12; pages++) {
       const page = await loadAiAnswer(
         { projectId, observationId, cursor },
         { maxPageChars: samAnswerPageBudget(meta) },
       );
-      const output = {
-        summary: "x".repeat(300),
-        data: { status: "success", data: page, meta },
-      };
+      const data = { status: "success", data: page, meta };
+      const output = { summary: "x".repeat(300), data };
       expect(capToolOutput(output)).toBe(output);
-      retained += page.followup?.answerMarkdown ?? "";
+      expect(JSON.stringify(page)).not.toMatch(
+        /\\u[dD][89a-fA-F][0-9a-fA-F]{2}/,
+      );
+      retained.plain += page.answerText ?? "";
+      retained.markdown += page.answerMarkdown ?? "";
+      retained.followup += page.followup?.answerMarkdown ?? "";
       cursor = page.nextCursor;
       if (!cursor) break;
     }
     expect(cursor).toBeNull();
-    expect(retained).toBe(markdown);
+    expect(Object.values(retained)).toEqual([markdown, markdown, explanation]);
   });
 
   it("rejects a cursor when a pending follow-up appears between pages", async () => {
