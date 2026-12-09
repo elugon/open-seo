@@ -7,7 +7,12 @@ const nullableText = text.nullable();
 const count = z.number().int().nonnegative();
 const money = z.number().nonnegative();
 const flag = z.boolean();
-const followupProvider = z.enum(["brightdata", "apify", "serpapi"]);
+const followupProvider = z.enum([
+  "brightdata",
+  "apify",
+  "serpapi",
+  "openrouter",
+]);
 const followupStatus = z.enum([
   "pending",
   "completed",
@@ -32,6 +37,7 @@ export const aiRunOutput = z.looseObject({
   followups: coverage
     .extend({ unavailable: count, unconfirmed: count })
     .optional(),
+  geminiApi: coverage.extend({ verifiedExplanations: count }).optional(),
   usage: z
     .array(
       z.looseObject({
@@ -41,7 +47,7 @@ export const aiRunOutput = z.looseObject({
         estimatedUsd: money.optional(),
         confirmedUnits: money,
         unknownOperations: count,
-        equivalentUsd: money,
+        equivalentUsd: money.nullable(),
         confirmedChargeUsd: money.nullable(),
       }),
     )
@@ -57,6 +63,8 @@ export const aiTrackerOutput = z.looseObject({
       enabled: flag,
       followupsEnabled: flag.optional(),
       followupsMaxCostUsd: money.nullable().optional(),
+      geminiApiEnabled: flag.optional(),
+      geminiApiMaxCostUsd: money.nullable().optional(),
       locationCode: count,
       languageCode: text,
       scheduleInterval: text,
@@ -90,6 +98,9 @@ export const aiTrackerOutput = z.looseObject({
     }),
   ),
   recentRuns: z.array(aiRunOutput),
+  geminiApiAvailability: z
+    .looseObject({ available: flag, reason: nullableText })
+    .optional(),
   followupAvailability: z
     .array(
       z.looseObject({
@@ -116,6 +127,20 @@ export const aiCostOutput = z.looseObject({
   warnings: z.array(text),
   followupCount: count.optional(),
   followupsReady: flag.optional(),
+  geminiApi: z
+    .looseObject({
+      ready: flag,
+      reason: nullableText,
+      approvalRequired: flag.optional(),
+      pairUsd: money.nullable(),
+      searchUsd: money.nullable(),
+      estimatedUsd: money.nullable(),
+      observations: count,
+      legacyReady: flag,
+      legacyScheduledUsd: money,
+      legacyManualUsd: money,
+    })
+    .optional(),
   providerBreakdown: z
     .array(
       z.looseObject({
@@ -127,6 +152,7 @@ export const aiCostOutput = z.looseObject({
         unit: text,
         scheduledUsd: money,
         manualUsd: money,
+        searchUsd: money.optional(),
       }),
     )
     .optional(),
@@ -211,6 +237,15 @@ export const aiAnswerOutput = z.looseObject({
       sources,
       collectedAt: nullableText,
       error: nullableText,
+      modelVerification: z
+        .looseObject({
+          status: z.enum(["verified", "missing", "mismatch"]),
+          originalModel: nullableText,
+          originalProvider: nullableText,
+          followupModel: nullableText,
+          followupProvider: nullableText,
+        })
+        .optional(),
     })
     .optional(),
   nextCursor: nullableText.optional(),

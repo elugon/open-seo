@@ -7,9 +7,9 @@ import {
   type AiTracker,
 } from "@/shared/ai-visibility";
 import {
-  FollowupCapReview,
+  TrackerCapReview,
   FollowupCostDetails,
-  followupCostApproval,
+  reviewTrackerCost,
   followupCostUsd,
 } from "./FollowupCostDetails";
 import { EngineLabel } from "./EngineLabel";
@@ -45,11 +45,7 @@ export function TrackerSetupReview({
   const creating = !tracker;
   const enabled = Boolean(tracker?.enabled);
   const paused = !enabled && !creating;
-  const approval = followupCostApproval(review.estimate, tracker, review.patch);
-  const acceptedPatch =
-    approval.approvedMax === undefined
-      ? review.patch
-      : { ...review.patch, followupsMaxCostUsd: approval.approvedMax };
+  const approval = reviewTrackerCost(review.estimate, tracker, review.patch);
   return (
     <div className="space-y-4">
       <p className="text-sm text-muted-foreground">
@@ -66,6 +62,14 @@ export function TrackerSetupReview({
             <dt className="text-muted-foreground">AI explanations</dt>
             <dd className="mt-1">
               {review.patch.followupsEnabled ? "On" : "Off"}
+            </dd>
+          </div>
+        )}
+        {review.patch.geminiApiEnabled !== undefined && (
+          <div>
+            <dt className="text-muted-foreground">Gemini API · OpenRouter</dt>
+            <dd className="mt-1">
+              {review.patch.geminiApiEnabled ? "On" : "Off"}
             </dd>
           </div>
         )}
@@ -124,7 +128,7 @@ export function TrackerSetupReview({
           Each run collects <strong>{review.estimate.observations}</strong>{" "}
           {review.estimate.observations === 1 ? "answer" : "answers"} for{" "}
           <strong>
-            {review.estimate.followupCount
+            {review.estimate.followupCount || review.estimate.geminiApi
               ? followupCostUsd(review.estimate.costUsd)
               : aiMoney(review.estimate.costUsd)}
           </strong>
@@ -135,7 +139,7 @@ export function TrackerSetupReview({
         </p>
       </div>
       <FollowupCostDetails estimate={review.estimate} />
-      <FollowupCapReview approval={approval} />
+      <TrackerCapReview approval={approval} />
       {!!error && <AiQueryError error={error} />}
       <DialogFooter>
         <Button
@@ -150,14 +154,14 @@ export function TrackerSetupReview({
           type="button"
           variant={paused ? "secondary" : "default"}
           disabled={pending || approval.blocked}
-          onClick={() => onSave(acceptedPatch)}
+          onClick={() => onSave(approval.patch)}
         >
           {pending && !scheduling && (
             <Loader2 className="size-4 animate-spin" />
           )}
           {creating
             ? "Save and track weekly"
-            : approval.approvedMax !== undefined
+            : approval.needsApproval
               ? "Approve cost and save"
               : enabled
                 ? "Save reviewed changes"
@@ -172,14 +176,14 @@ export function TrackerSetupReview({
               !canSchedule ||
               review.estimate.observations === 0
             }
-            onClick={() => onSaveAndSchedule(acceptedPatch)}
+            onClick={() => onSaveAndSchedule(approval.patch)}
           >
             {pending && scheduling && (
               <Loader2 className="size-4 animate-spin" />
             )}
-            {approval.approvedMax === undefined
-              ? "Save and track weekly"
-              : "Approve and track weekly"}
+            {approval.needsApproval
+              ? "Approve and track weekly"
+              : "Save and track weekly"}
           </Button>
         )}
       </DialogFooter>

@@ -99,6 +99,7 @@ function rowsFor(
 
 async function loadAiResultSet(
   rawInput: Omit<AiResultsInput, "cursor" | "limit">,
+  { includeGeminiApi = false } = {},
 ) {
   const input = {
     ...rawInput,
@@ -135,7 +136,9 @@ async function loadAiResultSet(
   const scoped = observations.filter(
     (o) =>
       (!input.topic || o.topic === input.topic) &&
-      (!input.engines || input.engines.includes(o.engine)) &&
+      (input.engines
+        ? input.engines.includes(o.engine)
+        : includeGeminiApi || o.engine !== "gemini_api") &&
       (input.branded === "all" ||
         (input.branded === "branded" ? o.branded : !o.branded)),
   );
@@ -164,7 +167,11 @@ async function loadAiResultSet(
     rows: filtered,
     totalCount: filtered.length,
     summaries: summarizeAiBrands(filtered),
-    coverage: aiAnswerCoverage(rows),
+    coverage: aiAnswerCoverage(
+      includeGeminiApi && !input.engines
+        ? rows.filter((row) => row.engine !== "gemini_api")
+        : rows,
+    ),
     appliedFilters: {
       topic: input.topic,
       engines: input.engines,
@@ -244,7 +251,9 @@ export async function loadAiAnswer(
 
 /** Every answer of one run in full, from a single result-set read. */
 export async function loadAiFullAnswers(input: AiResultsInput) {
-  const { result, run, observations, evidence } = await loadAiResultSet(input);
+  const { result, run, observations, evidence } = await loadAiResultSet(input, {
+    includeGeminiApi: true,
+  });
   const sources = groupByProp(evidence.sources, "observationId");
   const matches = groupByProp(evidence.matches, "observationId");
   // Rows carry the competitor-gap filter; observations do not.

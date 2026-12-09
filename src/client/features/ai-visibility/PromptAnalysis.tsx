@@ -59,10 +59,16 @@ export function PromptAnalysis({
   );
   const selected =
     executions.find(({ observation }) => observation.id === selectedId) ??
+    executions.find(
+      (execution) =>
+        execution.observation.engine !== "gemini_api" && answered(execution),
+    ) ??
     executions.find(answered) ??
     executions[0];
   const summaries = summarizeAiBrands(
-    executions.map(({ observation }) => observation),
+    executions
+      .map(({ observation }) => observation)
+      .filter(({ engine }) => engine !== "gemini_api"),
   );
   return (
     <div className="space-y-4">

@@ -16,6 +16,7 @@ import {
   listAiResearchKeywords,
 } from "@/serverFunctions/ai-visibility";
 import type { AiRun, AiTrackerState } from "@/shared/ai-visibility";
+import { aiEngineSchema } from "@/types/schemas/ai-visibility";
 
 export const aiVisibilityKey = (projectId: string) => [
   "aiVisibility",
@@ -85,12 +86,23 @@ export const aiTrendQueryOptions = (projectId: string, days: AiTrendDays) =>
 export const aiRunResultsQueryOptions = (
   projectId: string,
   runId: string | undefined,
+  geminiApi = false,
 ) =>
   queryOptions({
-    queryKey: [...aiVisibilityKey(projectId), "results", "all", runId],
+    queryKey: [
+      ...aiVisibilityKey(projectId),
+      "results",
+      geminiApi ? "gemini-api" : "all",
+      runId,
+    ],
     queryFn: async () => {
       const result = await getAiVisibilityResults({
-        data: { projectId, runId, branded: "all" },
+        data: {
+          projectId,
+          runId,
+          branded: "all",
+          engines: geminiApi ? ["gemini_api"] : undefined,
+        },
       });
       return result.rows;
     },
@@ -107,7 +119,13 @@ export const aiPromptHistoryQueryOptions = (
     // a newer execution from the selector.
     queryFn: () =>
       getAiVisibilityResults({
-        data: { projectId, promptId, includeHistory: true, branded: "all" },
+        data: {
+          projectId,
+          promptId,
+          includeHistory: true,
+          branded: "all",
+          engines: aiEngineSchema.options,
+        },
       }),
   });
 
@@ -243,6 +261,7 @@ export function AiRunStatus({ run }: { run: AiRun }) {
         <span>
           {run.completed} of {run.expected} answers collected
         </span>
+        {run.geminiApi && <GeminiApiRunProgress progress={run.geminiApi} />}
         {run.pending > 0 && <span>{run.pending} pending</span>}
         {run.failed > 0 && (
           <span className="text-destructive">{run.failed} failed</span>
@@ -252,6 +271,22 @@ export function AiRunStatus({ run }: { run: AiRun }) {
         <Progress value={run.completed + run.failed} max={run.expected || 1} />
       )}
     </div>
+  );
+}
+
+export function GeminiApiRunProgress({
+  progress,
+}: {
+  progress: NonNullable<AiRun["geminiApi"]>;
+}) {
+  return (
+    <span>
+      Gemini API · {progress.completed} of {progress.expected} answers ·{" "}
+      {progress.verifiedExplanations} verified{" "}
+      {progress.verifiedExplanations === 1 ? "explanation" : "explanations"}
+      {progress.pending > 0 && ` · ${progress.pending} pending`}
+      {progress.failed > 0 && ` · ${progress.failed} unavailable or failed`}
+    </span>
   );
 }
 

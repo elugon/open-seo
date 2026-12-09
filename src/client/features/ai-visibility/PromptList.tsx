@@ -20,6 +20,11 @@ import {
 } from "./PromptInventory";
 import { AiQueryError, aiRunResultsQueryOptions } from "./shared";
 
+const SURFACES = [
+  { value: "web", icon: null, label: "Web tracking" },
+  { value: "gemini_api", icon: null, label: "Gemini API" },
+] as const;
+
 const BRANDED_FILTERS = [
   { value: BrandedFilter.All, icon: null, label: "All" },
   { value: BrandedFilter.NonBranded, icon: null, label: "Non-branded" },
@@ -51,7 +56,15 @@ export function PromptList({
   const [brandedFilter, setBrandedFilter] = useState<BrandedFilter>(
     BrandedFilter.All,
   );
-  const results = useQuery(aiRunResultsQueryOptions(projectId, currentRun?.id));
+  const [surface, setSurface] =
+    useState<(typeof SURFACES)[number]["value"]>("web");
+  const showGeminiApi = Boolean(
+    state.tracker?.geminiApiEnabled || currentRun?.geminiApi,
+  );
+  const geminiApi = showGeminiApi && surface === "gemini_api";
+  const results = useQuery(
+    aiRunResultsQueryOptions(projectId, currentRun?.id, geminiApi),
+  );
   const exportMutation = useMutation({
     mutationFn: (format: "json" | "csv") =>
       exportAiVisibilityData({
@@ -105,6 +118,14 @@ export function PromptList({
           value={search}
           onChange={(event) => setSearch(event.target.value)}
         />
+        {showGeminiApi && (
+          <SegmentedToggle
+            showLabels
+            items={[...SURFACES]}
+            value={surface}
+            onChange={setSurface}
+          />
+        )}
         <SegmentedToggle
           showLabels
           items={BRANDED_FILTERS}
@@ -136,7 +157,7 @@ export function PromptList({
         topics={state.topics}
         search={search}
         brandedFilter={brandedFilter}
-        engines={state.engines}
+        engines={geminiApi ? ["gemini_api"] : state.engines}
         rows={results.data}
         loading={results.isLoading}
         scheduled={Boolean(state.tracker?.enabled)}

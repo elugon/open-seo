@@ -1,4 +1,9 @@
-import { quoteAiCheck, requireFollowupQuote } from "./aiVisibilityCost";
+import {
+  aiCostForAnswers,
+  quoteAiCheck,
+  requireFollowupQuote,
+  requireGeminiApiQuote,
+} from "./aiVisibilityCost";
 import {
   followupQuestion,
   followupVersion,
@@ -29,7 +34,6 @@ import type { RunAiCheckInput } from "@/types/schemas/ai-visibility";
 import { requireConfiguration } from "./aiVisibilityMutation";
 import { aiPromptIsBranded } from "./aiVisibilityMatching";
 import { aiRunView } from "./aiVisibilityResults";
-import { aiCostForAnswers } from "./aiVisibilityCost";
 import { hasDataforseoAccess } from "@/server/lib/provider-access";
 import {
   isWorkflowActive,
@@ -84,21 +88,23 @@ export async function reconcileAiRun(run: RunRow): Promise<RunRow> {
   return (await repo.getRunInternal(run.id)) ?? run;
 }
 
-export async function startRun(
+/** Admits legacy collection and the independently capped Gemini addition. */
+async function admitRun(
   config: ConfigurationRows,
   trigger: RunRow["trigger"],
-  billing: BillingCustomerContext,
-  promptIds?: string[],
-  manualCapUsd?: number,
-): Promise<AiRun> {
-  const quote = config.tracker.followupsEnabled
-    ? await quoteAiCheck(config, promptIds)
-    : null;
-  if (quote) {
+  promptIds: string[] | undefined,
+  manualCapUsd: number | undefined,
+) {
+  const { tracker } = config;
+  const quote =
+    tracker.followupsEnabled || tracker.geminiApiEnabled
+      ? await quoteAiCheck(config, promptIds)
+      : null;
+  if (quote && tracker.followupsEnabled) {
     const cap =
       trigger === "manual" && manualCapUsd !== undefined
         ? usdMicros(manualCapUsd)
-        : config.tracker.followupsMaxCostMicros;
+        : tracker.followupsMaxCostMicros;
     try {
       requireFollowupQuote(
         quote,
@@ -107,11 +113,31 @@ export async function startRun(
       );
     } catch (error) {
       if (trigger !== "manual" && error instanceof AiVisibilityError)
-        await repo.updateTracker(config.tracker.id, {
+        await repo.updateTracker(tracker.id, {
           lastSkipReason: error.reason,
         });
       throw error;
     }
+  }
+  const gemini = quote?.geminiApi;
+  let geminiSkipReason: string | null = null;
+  if (quote && gemini) {
+    try {
+      requireGeminiApiQuote(quote, tracker.geminiApiMaxCostMicros);
+    } catch (error) {
+      if (trigger === "manual" || !(error instanceof AiVisibilityError))
+        throw error;
+      geminiSkipReason = error.message;
+    }
+    if (
+      trigger === "manual" &&
+      manualCapUsd !== undefined &&
+      usdMicros(quote.manual.costUsd) > usdMicros(manualCapUsd)
+    )
+      throw new AiVisibilityError(
+        "COST_LIMIT_EXCEEDED",
+        "Review the updated total estimate for web tracking and Gemini API before collecting.",
+      );
   }
   if (
     (!quote ||
@@ -122,6 +148,17 @@ export async function startRun(
       "PROVIDER_NOT_CONFIGURED",
       "An operator must configure DATAFORSEO_API_KEY before collection. Your saved tracker remains available.",
     );
+  return { quote, gemini, geminiSkipReason };
+}
+
+export async function startRun(
+  config: ConfigurationRows,
+  trigger: RunRow["trigger"],
+  billing: BillingCustomerContext,
+  promptIds?: string[],
+  manualCapUsd?: number,
+): Promise<AiRun> {
+  const { tracker } = config;
   const project = await repo.getProject(config.tracker.projectId);
   if (
     !project?.domain ||
@@ -138,11 +175,19 @@ export async function startRun(
       "NO_ACTIVE_PROMPTS",
       "Add or unpause prompts before starting a check.",
     );
+  const { quote, gemini, geminiSkipReason } = await admitRun(
+    config,
+    trigger,
+    promptIds,
+    manualCapUsd,
+  );
   // Hosted checks need credits for every answer before they start, like rank
   // checks. The tracker says why no check ran, whichever path started it.
   if (await isHostedServerAuthMode()) {
     const required = aiCostForAnswers(
-      scope.prompts.flatMap(() => scope.engines),
+      scope.prompts.flatMap(() =>
+        scope.engines.filter((engine) => engine !== "gemini_api"),
+      ),
       true,
       trigger === "scheduled" ? "queued" : "live",
     ).costCredits;
@@ -174,6 +219,33 @@ export async function startRun(
     for (const prompt of scope.prompts) {
       for (const engine of scope.engines) {
         const observationId = crypto.randomUUID();
+        const branded = aiPromptIsBranded(prompt.text, own);
+        if (engine === "gemini_api") {
+          const unavailable =
+            geminiSkipReason ??
+            (gemini?.ready ? null : "Gemini API was unavailable.");
+          observations.push({
+            id: observationId,
+            runId: id,
+            promptId: prompt.id,
+            engine,
+            branded,
+            methodology: "openrouter",
+            ...(unavailable ? { status: "failed", error: unavailable } : {}),
+          });
+          followups.push({
+            observationId,
+            prompt: followupQuestion(tracker.languageCode, own),
+            version: followupVersion,
+            brandName: own.name,
+            brandDomain: own.domain,
+            priceMicros: gemini?.pairMicros ?? 0,
+            ...(unavailable
+              ? { status: "unavailable", error: unavailable }
+              : { geminiApiPricingJson: JSON.stringify(gemini?.pricing) }),
+          });
+          continue;
+        }
         const offer = supportsFollowup(engine)
           ? quote?.providers.get(engine)
           : undefined;
@@ -182,7 +254,7 @@ export async function startRun(
           runId: id,
           promptId: prompt.id,
           engine,
-          branded: aiPromptIsBranded(prompt.text, own),
+          branded,
           ...(offer ? { methodology: offer.provider } : {}),
         });
         if (offer)
@@ -259,7 +331,7 @@ export async function runCheck(
   billing: BillingCustomerContext,
 ): Promise<AiRun> {
   const config = await requireConfiguration(input.projectId);
-  if (config.tracker.followupsEnabled)
+  if (config.tracker.followupsEnabled || config.tracker.geminiApiEnabled)
     return startRun(
       config,
       "manual",

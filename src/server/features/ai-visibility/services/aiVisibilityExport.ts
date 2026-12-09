@@ -26,6 +26,9 @@ export async function exportAiData(input: AiExportInput, baseUrl: string) {
       "NO_RESULTS",
       "There is no baseline or scheduled run to export. Select a manual run explicitly if that is the evidence you want.",
     );
+  const openRouterUsage = result.run?.usage?.find(
+    ({ provider }) => provider === "openrouter",
+  );
   const body =
     input.format === "json"
       ? JSON.stringify(
@@ -58,6 +61,13 @@ export async function exportAiData(input: AiExportInput, baseUrl: string) {
             "followup_citation_urls",
             "followup_answer_markdown",
             "followup_error",
+            "model_verification",
+            "original_model",
+            "original_model_provider",
+            "followup_model",
+            "followup_model_provider",
+            "run_openrouter_estimated_usd",
+            "run_openrouter_confirmed_charge_usd",
           ]
             .map(csvCell)
             .join(","),
@@ -83,6 +93,13 @@ export async function exportAiData(input: AiExportInput, baseUrl: string) {
               a.followup?.sources.map((s) => s.url).join("; "),
               a.followup?.answerMarkdown,
               a.followup?.error,
+              a.followup?.modelVerification?.status,
+              a.followup?.modelVerification?.originalModel,
+              a.followup?.modelVerification?.originalProvider,
+              a.followup?.modelVerification?.followupModel,
+              a.followup?.modelVerification?.followupProvider,
+              openRouterUsage?.estimatedUsd,
+              openRouterUsage?.confirmedChargeUsd,
             ]
               .map(csvCell)
               .join(","),

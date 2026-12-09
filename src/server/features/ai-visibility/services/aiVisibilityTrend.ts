@@ -187,7 +187,9 @@ export async function loadAiTrend(input: AiTrendInput): Promise<AiTrend> {
     const period = run.createdAt > split ? periods.current : periods.previous;
     const all = rowsByRun[run.id] ?? [];
     // Prompts that name the brand would always mention it.
-    const rows = all.filter((row) => !row.branded);
+    const rows = all.filter(
+      (row) => !row.branded && row.engine !== "gemini_api",
+    );
     const coverage = emptyCoverage();
     addCoverage(coverage, rows);
     addCoverage(period.coverage, rows);

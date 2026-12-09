@@ -8,9 +8,13 @@ export async function saveAiAnswer(
   observationId: string,
   answer: ParsedAiAnswer,
   brands: AiBrand[],
+  firstConversationTurn?: Parameters<
+    typeof repo.persistAnswer
+  >[0]["firstConversationTurn"],
 ) {
   await repo.persistAnswer({
     observationId,
+    firstConversationTurn,
     values: {
       status: "completed",
       collectedAt: answer.collectedAt ?? new Date().toISOString(),

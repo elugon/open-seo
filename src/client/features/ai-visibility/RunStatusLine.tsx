@@ -2,7 +2,7 @@ import { Progress } from "@/client/components/ui/progress";
 import { Spinner } from "@/client/components/ui/spinner";
 import type { AiRun, AiTrackerState } from "@/shared/ai-visibility";
 import { followupCostUsd, followupProviderLabel } from "./FollowupCostDetails";
-import { aiDate } from "./shared";
+import { GeminiApiRunProgress, aiDate } from "./shared";
 
 /** Progress while a run collects; otherwise when results last updated. */
 export function RunStatusLine({
@@ -56,6 +56,13 @@ export function RunStatusLine({
           </>
         )}
       </p>
+      <p
+        aria-live="polite"
+        aria-atomic="true"
+        className="text-xs text-muted-foreground empty:sr-only"
+      >
+        {run?.geminiApi && <GeminiApiRunProgress progress={run.geminiApi} />}
+      </p>
       {!!run?.usage?.length && (
         <details className="text-xs text-muted-foreground">
           <summary className="w-fit cursor-pointer font-medium">
@@ -69,9 +76,18 @@ export function RunStatusLine({
                 {usage.unit} confirmed
                 {usage.unknownOperations > 0 &&
                   ` · ${usage.unknownOperations} unconfirmed operations`}
-                {usage.confirmedChargeUsd != null &&
-                  ` · ${followupCostUsd(usage.confirmedChargeUsd)} confirmed charge`}
-                {` · ${followupCostUsd(usage.equivalentUsd)} USD equivalent`}
+                {usage.confirmedChargeUsd != null
+                  ? ` · ${followupCostUsd(usage.confirmedChargeUsd)} confirmed charge`
+                  : usage.provider === "openrouter" &&
+                    (usage.unknownOperations > 0
+                      ? " · Charge pending"
+                      : usage.confirmedUnits > 0 && " · Charge unavailable")}
+                {usage.equivalentUsd != null &&
+                  ` · ${followupCostUsd(usage.equivalentUsd)} USD equivalent`}
+                {usage.provider === "openrouter" &&
+                  usage.estimatedUnits > 0 &&
+                  usage.estimatedUsd != null &&
+                  ` · ${followupCostUsd(usage.estimatedUsd)} budget estimate`}
               </li>
             ))}
           </ul>

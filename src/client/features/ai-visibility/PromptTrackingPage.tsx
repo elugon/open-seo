@@ -257,7 +257,7 @@ function PromptTrackingContent({
                 key={currentRun?.id ?? "new"}
                 projectId={projectId}
                 state={state}
-                currentRun={currentRun}
+                currentRun={progress.run}
                 collecting={busy}
                 onSetup={() => setEditorMode(TrackerEditorMode.Prompts)}
                 onEdit={setEditingPrompt}

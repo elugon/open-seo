@@ -225,15 +225,24 @@ it("clears the self-hosted follow-up approval and spend cap when moving a tracke
       "created_at",
       "followups_enabled",
       "followups_max_cost_micros",
+      "gemini_api_enabled",
+      "gemini_api_max_cost_micros",
     ],
-    rows: [["tracker", "own-default", "2026-01-01", 1, 15000]],
+    rows: [["tracker", "own-default", "2026-01-01", 1, 15000, 1, 30000]],
   });
   expect(response.status).toBe(200);
   expect(
     await rows(
-      "SELECT followups_enabled, followups_max_cost_micros FROM ai_trackers",
+      "SELECT followups_enabled, followups_max_cost_micros, gemini_api_enabled, gemini_api_max_cost_micros FROM ai_trackers",
     ),
-  ).toEqual([{ followups_enabled: 0, followups_max_cost_micros: null }]);
+  ).toEqual([
+    {
+      followups_enabled: 0,
+      followups_max_cost_micros: null,
+      gemini_api_enabled: 0,
+      gemini_api_max_cost_micros: null,
+    },
+  ]);
 });
 
 it("moves historical usage without provider handles and leaves unfinished work for reconciliation", async () => {
@@ -266,9 +275,9 @@ it("moves historical usage without provider handles and leaves unfinished work f
 
   const table = "ai_followup_operations";
   await client.executeMultiple(`
-    INSERT INTO ai_followup_operations (observation_id, step, receipt, continuation_token, started_at, finalized_at, units, charge_micros)
-    VALUES ('gemini', 1, 'source-receipt', NULL, '2026-01-01', '2026-01-01', 2, 10000),
-           ('google', 1, NULL, 'source-token', '2026-01-01', NULL, NULL, NULL);
+    INSERT INTO ai_followup_operations (observation_id, step, receipt, continuation_token, context_json, started_at, finalized_at, units, charge_micros)
+    VALUES ('gemini', 1, 'source-receipt', NULL, '{"fixture":"source-context"}', '2026-01-01', '2026-01-01', 2, 10000),
+           ('google', 1, NULL, 'source-token', NULL, '2026-01-01', NULL, NULL, NULL);
   `);
   const fetch = vi
     .spyOn(globalThis, "fetch")
@@ -281,14 +290,20 @@ it("moves historical usage without provider handles and leaves unfinished work f
       0,
     );
     const body = await new Request(...fetch.mock.calls[0]).text();
-    expect(body).not.toMatch(/receipt|continuation_token|source-token/);
+    expect(body).not.toMatch(
+      /receipt|continuation_token|context_json|source-token|source-context/,
+    );
     // Reuse the migrated database with the receiver's operation table empty.
     await client.execute("DELETE FROM ai_followup_operations");
     expect((await send(JSON.parse(body))).status).toBe(200);
   } finally {
     fetch.mockRestore();
   }
-  for (const privateColumn of ["receipt", "continuation_token"]) {
+  for (const privateColumn of [
+    "receipt",
+    "continuation_token",
+    "context_json",
+  ]) {
     const refused = await send({
       command: "rows",
       table,
@@ -299,7 +314,7 @@ it("moves historical usage without provider handles and leaves unfinished work f
   }
   expect(
     await rows(
-      "SELECT observation_id, units, charge_micros, receipt, continuation_token FROM ai_followup_operations ORDER BY observation_id",
+      "SELECT observation_id, units, charge_micros, receipt, continuation_token, context_json FROM ai_followup_operations ORDER BY observation_id",
     ),
   ).toEqual([
     {
@@ -308,6 +323,7 @@ it("moves historical usage without provider handles and leaves unfinished work f
       charge_micros: 10000,
       receipt: null,
       continuation_token: null,
+      context_json: null,
     },
     {
       observation_id: "google",
@@ -315,6 +331,7 @@ it("moves historical usage without provider handles and leaves unfinished work f
       charge_micros: null,
       receipt: null,
       continuation_token: null,
+      context_json: null,
     },
   ]);
   expect(

@@ -1,4 +1,14 @@
-import { and, asc, eq, exists, inArray, isNull, ne, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  eq,
+  exists,
+  inArray,
+  isNull,
+  ne,
+  notExists,
+  sql,
+} from "drizzle-orm";
 import { chunk } from "remeda";
 import { db } from "@/db";
 import { runBatch } from "@/db/runBatch";
@@ -7,6 +17,8 @@ import {
   aiFollowupSources,
   aiFollowupOperations,
   aiObservations,
+  aiRuns,
+  aiTrackers,
 } from "@/db/schema";
 import type { AiSource } from "@/shared/ai-visibility";
 
@@ -14,13 +26,17 @@ type Operation = typeof aiFollowupOperations.$inferSelect;
 type Followup = typeof aiFollowups.$inferSelect;
 
 async function listStatuses(ids: string[]) {
-  const statuses: Pick<Followup, "observationId" | "status">[] = [];
+  const statuses: Pick<
+    Followup,
+    "observationId" | "status" | "modelVerification"
+  >[] = [];
   for (const batch of chunk(ids, 80)) {
     statuses.push(
       ...(await db
         .select({
           observationId: aiFollowups.observationId,
           status: aiFollowups.status,
+          modelVerification: aiFollowups.modelVerification,
         })
         .from(aiFollowups)
         .where(inArray(aiFollowups.observationId, batch))),
@@ -65,8 +81,10 @@ async function listForRun(runId: string) {
         observationId: aiFollowups.observationId,
         status: aiFollowups.status,
         priceMicros: aiFollowups.priceMicros,
+        modelVerification: aiFollowups.modelVerification,
       },
       engine: aiObservations.engine,
+      observationStatus: aiObservations.status,
       methodology: aiObservations.methodology,
     })
     .from(aiFollowups)
@@ -127,6 +145,75 @@ async function claimOperation(observationId: string, step: number) {
   return rows.length === 1;
 }
 
+function overdrawnGeminiPairs(runId: string) {
+  return db
+    .select({ id: aiFollowups.observationId })
+    .from(aiFollowupOperations)
+    .innerJoin(
+      aiFollowups,
+      eq(aiFollowups.observationId, aiFollowupOperations.observationId),
+    )
+    .innerJoin(aiObservations, eq(aiObservations.id, aiFollowups.observationId))
+    .where(
+      and(
+        eq(aiObservations.runId, runId),
+        eq(aiObservations.engine, "gemini_api"),
+      ),
+    )
+    .groupBy(aiFollowups.observationId, aiFollowups.priceMicros)
+    .having(
+      sql`sum(${aiFollowupOperations.chargeMicros}) > ${aiFollowups.priceMicros}`,
+    );
+}
+
+async function isGeminiBudgetOverdrawn(runId: string) {
+  const [overdrawn] = await overdrawnGeminiPairs(runId).limit(1);
+  return !!overdrawn;
+}
+
+/** Checks revocation and the run's fixed pair reservations when claiming. */
+async function claimGeminiOperation(
+  runId: string,
+  observationId: string,
+  step: number,
+) {
+  const eligible = db
+    .select({
+      observationId: aiFollowups.observationId,
+      step: sql<number>`${step}`.as("step"),
+      receipt: sql<string | null>`null`.as("receipt"),
+      continuationToken: sql<string | null>`null`.as("continuation_token"),
+      contextJson: sql<string | null>`null`.as("context_json"),
+      startedAt: sql<string>`${new Date().toISOString()}`.as("started_at"),
+      finalizedAt: sql<string | null>`null`.as("finalized_at"),
+      units: sql<number | null>`null`.as("units"),
+      chargeMicros: sql<number | null>`null`.as("charge_micros"),
+    })
+    .from(aiFollowups)
+    .innerJoin(aiObservations, eq(aiObservations.id, aiFollowups.observationId))
+    .innerJoin(aiRuns, eq(aiRuns.id, aiObservations.runId))
+    .innerJoin(aiTrackers, eq(aiTrackers.id, aiRuns.trackerId))
+    .where(
+      and(
+        eq(aiFollowups.observationId, observationId),
+        eq(aiFollowups.status, "pending"),
+        eq(aiObservations.methodology, "openrouter"),
+        eq(aiObservations.engine, "gemini_api"),
+        eq(aiObservations.status, step === 1 ? "pending" : "completed"),
+        eq(aiRuns.id, runId),
+        eq(aiRuns.status, "running"),
+        eq(aiTrackers.geminiApiEnabled, true),
+        notExists(overdrawnGeminiPairs(runId)),
+      ),
+    );
+  const [claimed] = await db
+    .insert(aiFollowupOperations)
+    .select(eligible)
+    .onConflictDoNothing()
+    .returning({ observationId: aiFollowupOperations.observationId });
+  return !!claimed;
+}
+
 async function updateOperation(
   observationId: string,
   step: number,
@@ -149,8 +236,22 @@ async function saveFollowup(
   patch: Partial<Followup>,
   sources?: AiSource[],
   operation?: { step: number; patch: Partial<Operation> },
+  originalFailure?: string,
 ) {
   await runBatch((tx) => [
+    ...(originalFailure
+      ? [
+          tx
+            .update(aiObservations)
+            .set({ status: "failed", error: originalFailure })
+            .where(
+              and(
+                eq(aiObservations.id, id),
+                eq(aiObservations.status, "pending"),
+              ),
+            ),
+        ]
+      : []),
     ...(sources
       ? [
           tx
@@ -192,7 +293,7 @@ async function saveFollowup(
       : []),
     tx
       .update(aiFollowupOperations)
-      .set({ continuationToken: null })
+      .set({ continuationToken: null, contextJson: null })
       .where(
         and(
           eq(aiFollowupOperations.observationId, id),
@@ -221,6 +322,16 @@ async function expireRun(runId: string) {
     );
     return [
       tx
+        .update(aiObservations)
+        .set({ status: "failed", error: "UPSTREAM_UNAVAILABLE" })
+        .where(
+          and(
+            eq(aiObservations.runId, runId),
+            eq(aiObservations.engine, "gemini_api"),
+            eq(aiObservations.status, "pending"),
+          ),
+        ),
+      tx
         .update(aiFollowups)
         .set({
           status: sql`case when ${unresolved} then 'reconciliation_required' else 'unavailable' end`,
@@ -234,7 +345,7 @@ async function expireRun(runId: string) {
         ),
       tx
         .update(aiFollowupOperations)
-        .set({ continuationToken: null })
+        .set({ continuationToken: null, contextJson: null })
         .where(inArray(aiFollowupOperations.observationId, ids)),
     ];
   });
@@ -248,6 +359,8 @@ export const AiVisibilityConversationRepository = {
   getOperation,
   listOperations,
   claimOperation,
+  claimGeminiOperation,
+  isGeminiBudgetOverdrawn,
   updateOperation,
   saveFollowup,
   expireRun,

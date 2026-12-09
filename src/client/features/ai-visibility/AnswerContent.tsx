@@ -274,12 +274,42 @@ const followupStatus: Record<AiFollowup["status"], string> = {
 };
 
 function FollowupEvidence({ followup }: { followup: AiFollowup }) {
+  const identity = followup.modelVerification;
+  const original = [identity?.originalModel, identity?.originalProvider]
+    .filter(Boolean)
+    .join(" · ");
+  const second = [identity?.followupModel, identity?.followupProvider]
+    .filter(Boolean)
+    .join(" · ");
   return (
     <section
       className="space-y-4 border-t pt-5 border-border"
       aria-label="AI explanation"
     >
       <h3 className="text-sm font-semibold">AI explanation</h3>
+      {followup.provider === "openrouter" && (
+        <div className="space-y-2 text-sm">
+          <Badge
+            variant={identity?.status === "verified" ? "success" : "secondary"}
+          >
+            {identity?.status === "verified"
+              ? "Same model and provider verified"
+              : "Model identity unverified"}
+          </Badge>
+          {identity && (
+            <dl className="grid gap-1 break-words text-xs text-muted-foreground">
+              <div>
+                <dt className="inline font-medium">Original model</dt>{" "}
+                <dd className="inline">{original || "Unavailable"}</dd>
+              </div>
+              <div>
+                <dt className="inline font-medium">Follow-up model</dt>{" "}
+                <dd className="inline">{second || "Unavailable"}</dd>
+              </div>
+            </dl>
+          )}
+        </div>
+      )}
       <blockquote className="whitespace-pre-wrap border-l-2 pl-3 font-medium border-border">
         {followup.prompt}
       </blockquote>
@@ -292,7 +322,7 @@ function FollowupEvidence({ followup }: { followup: AiFollowup }) {
         </ReactMarkdown>
       ) : (
         <p className="text-muted-foreground" role="status">
-          {followupStatus[followup.status]}
+          {followup.error ?? followupStatus[followup.status]}
         </p>
       )}
       {followup.sources.length > 0 && (
