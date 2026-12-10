@@ -88,6 +88,81 @@ describe("AI visibility results", () => {
     );
   });
 
+  it.each([
+    {
+      label: "confirmed",
+      finalizedAt: "2026-09-05T12:00:00.000Z",
+      units: 1,
+      chargeMicros: 83,
+      equivalentUsd: 0.0001,
+      confirmedChargeUsd: 0.000083,
+      unknownOperations: 0,
+    },
+    {
+      label: "pending",
+      finalizedAt: null,
+      units: null,
+      chargeMicros: null,
+      equivalentUsd: 0,
+      confirmedChargeUsd: null,
+      unknownOperations: 1,
+    },
+  ])(
+    "exports $label historical provider costs at run scope",
+    async (charge) => {
+      const runId = await seedRun("baseline", [
+        { markdown: "Original answer" },
+      ]);
+      const observationId = `${runId}:prompt-0`;
+      await seedFollowup(observationId, "Stored explanation");
+      await testDb.client.execute({
+        sql: `INSERT INTO ai_followup_operations
+            (observation_id, step, started_at, finalized_at, units, charge_micros)
+            VALUES (?, 1, '2026-09-05T11:59:00.000Z', ?, ?, ?)`,
+        args: [
+          observationId,
+          charge.finalizedAt,
+          charge.units,
+          charge.chargeMicros,
+        ],
+      });
+
+      const input = { ...query, includeHistory: false, competitorGap: false };
+      await exportAiData(
+        { ...input, format: "json" },
+        "https://app.openseo.so",
+      );
+      expect(JSON.parse(r2Put.mock.calls[0][1])).toMatchObject({
+        run: {
+          usage: [
+            {
+              provider: "brightdata",
+              estimatedUsd: 0.0001,
+              equivalentUsd: charge.equivalentUsd,
+              confirmedChargeUsd: charge.confirmedChargeUsd,
+              unknownOperations: charge.unknownOperations,
+            },
+          ],
+        },
+      });
+
+      await exportAiData({ ...input, format: "csv" }, "https://app.openseo.so");
+      const [header, row] = r2Put.mock.calls[1][1].split("\r\n");
+      expect(header.split(",").slice(-4)).toEqual([
+        '"run_legacy_provider_estimated_usd"',
+        '"run_legacy_provider_equivalent_usd"',
+        '"run_legacy_provider_confirmed_charge_usd"',
+        '"run_legacy_provider_unknown_operations"',
+      ]);
+      expect(row.split(",").slice(-4)).toEqual([
+        '"0.0001"',
+        `"${charge.equivalentUsd}"`,
+        `"${charge.confirmedChargeUsd ?? ""}"`,
+        `"${charge.unknownOperations}"`,
+      ]);
+    },
+  );
+
   it("keeps Unicode pairs intact with staggered cuts and escaping", async () => {
     const prefix = '"\n'.repeat(3_999);
     const markdown = `${prefix}x😀b${'"\n😀'.repeat(5_000)}`;

@@ -1,7 +1,5 @@
-import {
-  supportsFollowup,
-  followupsSupportedInstallation,
-} from "./aiVisibilityFollowupConfig";
+import { supportsFollowup } from "./aiVisibilityLegacyBilling";
+import { followupsSupportedInstallation } from "./aiVisibilityFollowupConfig";
 import { AiVisibilityRepository as repo } from "../repositories/AiVisibilityRepository";
 import {
   aiEngineUsesModelApi,

@@ -1,7 +1,7 @@
 import type { WorkflowStep } from "cloudflare:workers";
 import { pgStep } from "@/server/workflows/pgStep";
 import { usdMicros } from "@/shared/ai-visibility";
-import { ConversationProviderError } from "../providers/conversationProviders";
+import { ConversationProviderError } from "../providers/conversationProviderError";
 import {
   continueGeminiApiConversation,
   isExpectedGeminiApiIdentity,

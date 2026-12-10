@@ -153,15 +153,6 @@ async function listOperations(runId: string) {
     .where(eq(aiObservations.runId, runId));
 }
 
-async function claimOperation(observationId: string, step: number) {
-  const rows = await db
-    .insert(aiFollowupOperations)
-    .values({ observationId, step, startedAt: new Date().toISOString() })
-    .onConflictDoNothing()
-    .returning({ observationId: aiFollowupOperations.observationId });
-  return rows.length === 1;
-}
-
 function overdrawnModelPairs(runId: string, engine: DiagnosticApiEngine) {
   return db
     .select({ id: aiFollowups.observationId })
@@ -407,7 +398,6 @@ export const AiVisibilityConversationRepository = {
   getFollowup,
   getOperation,
   listOperations,
-  claimOperation,
   claimGeminiOperation,
   isGeminiBudgetOverdrawn,
   updateOperation,

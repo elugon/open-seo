@@ -11,7 +11,7 @@ import {
   startGeminiApiConversation,
 } from "../providers/geminiApiConversation";
 import { getOpenRouterGenerationCharge } from "../providers/openRouterConversationTransport";
-import { ConversationProviderError } from "../providers/conversationProviders";
+import { ConversationProviderError } from "../providers/conversationProviderError";
 import {
   AiVisibilityRepository as repo,
   type RunRow,

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { OpenRouterAccess } from "@/server/lib/openrouter";
 import type { DiagnosticApiEngine } from "@/shared/ai-visibility";
-import { ConversationProviderError } from "./conversationProviders";
+import { ConversationProviderError } from "./conversationProviderError";
 import {
   costSchema,
   readGeminiApiResponse,

@@ -7,10 +7,7 @@ import type {
   AiRunProviderUsage,
 } from "@/shared/ai-visibility";
 import { AiVisibilityConversationRepository as conversations } from "../repositories/aiVisibilityConversationRepository";
-import {
-  followupProviders,
-  supportsFollowup,
-} from "./aiVisibilityFollowupConfig";
+import { legacyFollowupBilling } from "./aiVisibilityLegacyBilling";
 
 function publicFollowupStatus(
   status: AiFollowup["status"],
@@ -184,11 +181,13 @@ export async function getRunConversationCosts(runId: string) {
     }
     if (!provider) continue;
     const isOpenRouter = provider === "openrouter";
+    if (!isOpenRouter && !Object.hasOwn(legacyFollowupBilling, provider))
+      continue;
     const operations = byObservation[row.observationId] ?? [];
     if (isOpenRouter && row.priceMicros === 0 && !operations.length) continue;
-    const terms = supportsFollowup(engine) ? followupProviders[engine] : null;
-    if (!terms && !isOpenRouter) continue;
-    const { unit, units } = terms ?? { unit: "requests", units: 2 };
+    const { unit, units } = isOpenRouter
+      ? { unit: "requests", units: 2 }
+      : legacyFollowupBilling[provider];
     const summary = usage.get(provider) ?? {
       provider,
       unit,

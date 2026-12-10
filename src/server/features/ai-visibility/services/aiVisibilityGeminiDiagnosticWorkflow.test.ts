@@ -1,6 +1,6 @@
 import type { WorkflowStep } from "cloudflare:workers";
 import { beforeEach, expect, it, vi } from "vitest";
-import { ConversationProviderError } from "../providers/conversationProviders";
+import { ConversationProviderError } from "../providers/conversationProviderError";
 import {
   continueGeminiApiConversation,
   startGeminiApiConversation,
