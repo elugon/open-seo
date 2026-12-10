@@ -132,6 +132,42 @@ it("returns a previous attempt in text and structured data without billing again
   expect(mocks.create).not.toHaveBeenCalled();
 });
 
+it.each([
+  { workflowStatus: "complete", diagnosticStatus: "complete" },
+  { workflowStatus: "errored", diagnosticStatus: "failed" },
+])(
+  "returns a recovered $workflowStatus workflow when creation loses a race",
+  async ({ workflowStatus, diagnosticStatus }) => {
+    const evidence = {
+      estimatedCostUsd: 0.06,
+      confirmedCostUsd: 0.012,
+      costComplete: true,
+      cases: [],
+    };
+    mocks.get
+      .mockRejectedValueOnce(new Error("instance not found"))
+      .mockResolvedValueOnce({
+        status: async () => ({
+          status: workflowStatus,
+          output: workflowStatus === "complete" ? evidence : undefined,
+        }),
+      });
+    mocks.create.mockRejectedValueOnce(new Error("instance already exists"));
+
+    const result = await geminiDiagnosticTool.handler(args, makeToolContext());
+
+    expect(result.structuredContent).toMatchObject({
+      status: diagnosticStatus,
+      requestId,
+    });
+    expect(result.structuredContent.result).toEqual(
+      workflowStatus === "complete" ? evidence : undefined,
+    );
+    expect(result.structuredContent).not.toHaveProperty("estimatedCostUsd");
+    expect(mocks.create).toHaveBeenCalledTimes(1);
+  },
+);
+
 it("does not restart an expired attempt whose workflow no longer exists", async () => {
   await expect(
     geminiDiagnosticTool.handler(

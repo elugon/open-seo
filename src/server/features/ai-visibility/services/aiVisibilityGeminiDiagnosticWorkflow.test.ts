@@ -1,5 +1,6 @@
 import type { WorkflowStep } from "cloudflare:workers";
 import { beforeEach, expect, it, vi } from "vitest";
+import { ConversationProviderError } from "../providers/conversationProviders";
 import {
   continueGeminiApiConversation,
   startGeminiApiConversation,
@@ -120,6 +121,20 @@ it("stops the batch if a charge is unknown and preserves the initial answer", as
         first: { text: canary, costUsd: null },
         second: null,
       },
+      { kind: "project", status: "skipped" },
+    ],
+  });
+  expect(first).toHaveBeenCalledTimes(1);
+  expect(second).not.toHaveBeenCalled();
+});
+
+it("stops the batch when OpenRouter may have accepted the first request", async () => {
+  first.mockRejectedValueOnce(new ConversationProviderError("ambiguous"));
+
+  expect(await run()).toMatchObject({
+    costComplete: false,
+    cases: [
+      { kind: "synthetic", status: "failed" },
       { kind: "project", status: "skipped" },
     ],
   });

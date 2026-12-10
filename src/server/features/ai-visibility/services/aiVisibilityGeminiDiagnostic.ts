@@ -4,6 +4,7 @@ import { ownBrandName, usdMicros } from "@/shared/ai-visibility";
 import {
   isWorkflowActive,
   readWorkflowStatus,
+  type WorkflowStatus,
 } from "@/server/lib/startWorkflow";
 import {
   geminiDiagnosticResult,
@@ -19,6 +20,22 @@ import { requireConfiguration } from "./aiVisibilityMutation";
 // A fresh ID can start a purchase only while it is younger than the minimum
 // result retention. Replaying a request after its instance expires cannot buy it again.
 const START_WINDOW_MS = 15 * 60_000;
+
+function diagnosticStatus(requestId: string, workflow: WorkflowStatus) {
+  if (isWorkflowActive(workflow))
+    return { requestId, status: "running" as const };
+  if (workflow.status === "complete") {
+    const result = geminiDiagnosticResult.safeParse(workflow.output);
+    if (result.success)
+      return { requestId, status: "complete" as const, result: result.data };
+  }
+  return {
+    requestId,
+    status: "failed" as const,
+    message:
+      "The diagnostic stopped without a complete result. Check OpenRouter activity before starting another paid diagnostic.",
+  };
+}
 
 export async function geminiDiagnostic(
   args: z.infer<typeof geminiDiagnosticInput>,
@@ -40,21 +57,7 @@ export async function geminiDiagnostic(
       "DIAGNOSTIC_STATUS_UNKNOWN",
       "The diagnostic status is unknown. Read it again with the same request ID.",
     );
-  if (status !== "missing") {
-    if (isWorkflowActive(status))
-      return { requestId, status: "running" as const };
-    if (status.status === "complete") {
-      const result = geminiDiagnosticResult.safeParse(status.output);
-      if (result.success)
-        return { requestId, status: "complete" as const, result: result.data };
-    }
-    return {
-      requestId,
-      status: "failed" as const,
-      message:
-        "The diagnostic stopped without a complete result. Check OpenRouter activity before starting another paid diagnostic.",
-    };
-  }
+  if (status !== "missing") return diagnosticStatus(requestId, status);
   if (!args.start) return { requestId, status: "missing" as const };
 
   const issuedAt = Number.parseInt(
@@ -117,6 +120,7 @@ export async function geminiDiagnostic(
         "DIAGNOSTIC_START_UNKNOWN",
         "The diagnostic could not be confirmed. Read its status using the same request ID before retrying.",
       );
+    return diagnosticStatus(requestId, existing);
   }
   return {
     requestId,
