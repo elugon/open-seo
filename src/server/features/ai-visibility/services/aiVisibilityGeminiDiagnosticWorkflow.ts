@@ -25,6 +25,7 @@ export type GeminiDiagnosticPayload = {
 type GeminiReply = Awaited<ReturnType<typeof continueGeminiApiConversation>> & {
   nativeSearchUsed?: boolean;
   continuationContext?: string;
+  continuationIssue?: string;
 };
 type GeminiAccess = NonNullable<
   Awaited<ReturnType<typeof getGeminiApiAccess>>["access"]
@@ -246,6 +247,7 @@ export async function runGeminiDiagnostic(
     ) {
       item.reason =
         halt ??
+        first.continuationIssue ??
         "OpenRouter did not confirm the requested model, provider or replayable answer.";
       continue;
     }
@@ -254,7 +256,10 @@ export async function runGeminiDiagnostic(
       (!first.nativeSearchUsed || !first.answer.citations.length)
     ) {
       item.reason =
-        halt ?? "OpenRouter did not confirm native search with citations.";
+        halt ??
+        (first.nativeSearchUsed
+          ? "OpenRouter reported native search but returned no citation annotations."
+          : "OpenRouter did not confirm native search.");
       continue;
     }
     const second = await sendTurn(

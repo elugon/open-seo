@@ -166,7 +166,13 @@ describe("OpenAI API conversation", () => {
         },
       });
     }
-    expect(JSON.parse(z.string().parse(secondCall[1]?.body))).toMatchObject({
+    expect(JSON.parse(z.string().parse(firstCall[1]?.body))).toMatchObject({
+      include: ["reasoning.encrypted_content"],
+    });
+    const secondRequest = z
+      .looseObject({ instructions: z.string() })
+      .parse(JSON.parse(z.string().parse(secondCall[1]?.body)));
+    expect(secondRequest).toMatchObject({
       input: [
         { role: "user", content: prompt },
         ...output,
@@ -175,6 +181,9 @@ describe("OpenAI API conversation", () => {
       tools: [],
       tool_choice: "none",
     });
+    expect(secondRequest.instructions).not.toMatch(
+      /cita las fuentes que uses/i,
+    );
     expect(receiptCall[0]).toBe(
       "https://openrouter.ai/api/v1/generation?id=gen_openai_two",
     );
@@ -211,6 +220,44 @@ describe("OpenAI API conversation", () => {
       expect(first.costUsd).toBe(0.012);
       expect(first.nativeSearchUsed).toBe(false);
       expect(isExpectedGeminiApiIdentity(first, engine)).toBe(false);
+      expect(first.continuationContext).toBeUndefined();
+    },
+  );
+
+  it.each([
+    ["incomplete", [original], "did not complete"],
+    ["completed", [{ type: "unknown_tool_result" }, original], "format"],
+    [
+      "completed",
+      [{ ...reasoning, encrypted_content: "x".repeat(17_000) }, original],
+      "approved replay limit",
+    ],
+  ] as const)(
+    "keeps the OpenAI original and charge when the history is %s",
+    async (status, output, reason) => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockResolvedValue(
+          Response.json({
+            model,
+            provider,
+            status,
+            output,
+            usage: { cost: 0.012 },
+          }),
+        ),
+      );
+      const first = await startGeminiApiConversation({
+        access,
+        prompt,
+        country: "ES",
+        language: "es",
+        engine,
+        price: { ...rates, route: { model, provider: "openai" } },
+      });
+      expect(first.answer.answerMarkdown).toBe(originalText);
+      expect(first.costUsd).toBe(0.012);
+      expect(first.continuationIssue).toContain(reason);
       expect(first.continuationContext).toBeUndefined();
     },
   );

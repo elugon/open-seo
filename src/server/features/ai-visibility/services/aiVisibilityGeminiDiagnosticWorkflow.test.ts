@@ -196,6 +196,38 @@ it("preserves the answer and charge without making a continuation when native se
   expect(second).toHaveBeenCalledTimes(1);
 });
 
+it.each([
+  {
+    nativeSearchUsed: true,
+    continuationContext: "private-replay",
+    continuationIssue: undefined,
+    reason:
+      "OpenRouter reported native search but returned no citation annotations.",
+  },
+  {
+    nativeSearchUsed: true,
+    continuationContext: undefined,
+    continuationIssue: "OpenRouter did not complete the first response.",
+    reason: "OpenRouter did not complete the first response.",
+  },
+])(
+  "reports why the representative conversation cannot continue: $reason",
+  async ({ reason, ...evidence }) => {
+    first.mockResolvedValueOnce(firstReply).mockResolvedValueOnce({
+      ...firstReply,
+      ...evidence,
+    });
+    const result = await run(0.25, withSearchPrice);
+    expect(result.cases[1]).toMatchObject({
+      status: "unverified",
+      reason,
+      first: { text: canary, costUsd: 0.01 },
+      second: null,
+    });
+    expect(second).toHaveBeenCalledTimes(1);
+  },
+);
+
 it("withholds a synthetic explanation that failed to recall the first turn", async () => {
   second.mockResolvedValueOnce({
     ...reply,
