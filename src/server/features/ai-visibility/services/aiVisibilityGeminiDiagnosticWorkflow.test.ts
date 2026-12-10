@@ -241,6 +241,29 @@ it("withholds a synthetic explanation that failed to recall the first turn", asy
   });
 });
 
+it("reports an incomplete representative explanation with its confirmed charge", async () => {
+  const reason =
+    "OpenRouter reached the output token limit before completing the explanation.";
+  first.mockResolvedValueOnce(firstReply).mockResolvedValueOnce({
+    ...firstReply,
+    nativeSearchUsed: true,
+    answer: normalizeAiAnswer("Example with a source", [
+      { url: "https://example.test/guide" },
+    ]),
+  });
+  second.mockResolvedValueOnce(reply).mockResolvedValueOnce({
+    ...reply,
+    answer: normalizeAiAnswer(null, []),
+    continuationIssue: reason,
+  });
+  expect((await run(0.25, withSearchPrice)).cases[1]).toMatchObject({
+    status: "unverified",
+    reason,
+    explanation: null,
+    second: { costUsd: 0.01 },
+  });
+});
+
 it("records the charge and stops after unexpected native search in the synthetic continuation", async () => {
   second.mockResolvedValueOnce({
     ...reply,

@@ -119,7 +119,12 @@ export async function geminiDiagnostic(
       ...(engine ? { engine } : {}),
     }));
   const projectPrice =
-    engine && access ? await getGeminiApiPricing(access, { engine }) : null;
+    engine && access
+      ? await getGeminiApiPricing(access, {
+          engine,
+          representativeDiagnostic: true,
+        })
+      : null;
   if (!price || (engine && !projectPrice))
     throw new AiVisibilityError(
       "PROVIDER_NOT_CONFIGURED",

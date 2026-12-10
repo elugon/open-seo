@@ -127,6 +127,7 @@ async function generate(access: OpenRouterAccess, request: object) {
   return {
     ...result,
     message,
+    outputLimitReached: choice?.finish_reason === "length",
     reply: {
       ...result.reply,
       costUsd:
@@ -206,6 +207,23 @@ export async function startGeminiNativeChat(
   };
 }
 
+function explanationIssue(response: Awaited<ReturnType<typeof generate>>) {
+  if (
+    !noToolCalls.safeParse(response.message?.tool_calls).success ||
+    usedSearch(response)
+  )
+    return "OpenRouter used an unexpected tool in the explanation.";
+  if (response.pipeline.compressed)
+    return "OpenRouter compressed the explanation context.";
+  if (response.outputLimitReached)
+    return "OpenRouter reached the output token limit before completing the explanation.";
+  if (!response.completed)
+    return "OpenRouter did not complete the explanation.";
+  if (!response.reply.answer.answerMarkdown)
+    return "OpenRouter did not return explanation text.";
+  return null;
+}
+
 export async function continueGeminiNativeChat(
   access: OpenRouterAccess,
   fields: RequestFields,
@@ -240,16 +258,11 @@ export async function continueGeminiNativeChat(
     tools: [],
     tool_choice: "none",
   });
-  const answer =
-    response.completed &&
-    noToolCalls.safeParse(response.message?.tool_calls).success &&
-    !usedSearch(response) &&
-    !response.pipeline.compressed
-      ? response.reply.answer
-      : emptyAnswer();
+  const continuationIssue = explanationIssue(response);
   return {
     ...response.reply,
-    answer,
+    answer: continuationIssue ? emptyAnswer() : response.reply.answer,
     nativeSearchUsed: verifiedNativeSearch(response, "gemini_api"),
+    ...(continuationIssue && { continuationIssue }),
   };
 }

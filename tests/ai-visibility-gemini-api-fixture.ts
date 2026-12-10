@@ -218,7 +218,33 @@ export async function verifyOpenRouterHttpRun(
     name: string,
     args: Record<string, unknown>,
   ) => Promise<McpCallResult>,
+  promptId: string,
 ) {
+  const timestamp = Date.now().toString(16).padStart(12, "0");
+  const quotes = [
+    { engine: "gemini_api", estimate: 0.129552, search: 0.042 },
+    { engine: "openai_api", estimate: 0.075056, search: 0.03 },
+  ];
+  await Promise.all(
+    quotes.map(async ({ engine, estimate, search }) => {
+      const requestId = `${timestamp.slice(0, 8)}-${timestamp.slice(8)}-7${randomUUID().slice(15)}`;
+      const tool = "openrouter_api_diagnostic";
+      const args = { engine, requestId };
+      const quote = await ownerCall(tool, { ...args, quotePromptId: promptId });
+      expect(quote.structuredContent).toMatchObject({
+        requestId,
+        status: "quoted",
+        estimatedCostUsd: estimate,
+        projectSearchAllowanceUsd: search,
+      });
+      const status = await ownerCall(tool, args);
+      expect(status.structuredContent).toMatchObject({
+        requestId,
+        status: "missing",
+      });
+    }),
+  );
+
   const patch = { geminiApiEnabled: true, openaiApiEnabled: true };
   const price = await ownerCall("estimate_ai_visibility_cost", { patch });
   const apiQuote = z.object({

@@ -128,6 +128,7 @@ it("quotes both OpenAI cases without creating a workflow", async () => {
     { apiKey: "fixture" },
     {
       engine: "openai_api",
+      representativeDiagnostic: true,
     },
   );
   expect(mocks.create).not.toHaveBeenCalled();
