@@ -88,6 +88,86 @@ describe("AI visibility results", () => {
     );
   });
 
+  it.each([
+    {
+      label: "confirmed",
+      chargesMicros: [83],
+      estimatedUsd: 0.0001,
+      equivalentUsd: 0.0001,
+      confirmedChargeUsd: 0.000083,
+      unknownOperations: 0,
+    },
+    {
+      label: "pending",
+      chargesMicros: [null],
+      estimatedUsd: 0.0001,
+      equivalentUsd: 0,
+      confirmedChargeUsd: null,
+      unknownOperations: 1,
+    },
+    {
+      label: "partially confirmed",
+      chargesMicros: [83, null],
+      estimatedUsd: 0.0002,
+      equivalentUsd: 0.0001,
+      confirmedChargeUsd: null,
+      confirmedSubtotalUsd: 0.000083,
+      unknownOperations: 1,
+    },
+  ])(
+    "exports $label historical provider costs at run scope",
+    async ({ label: _label, chargesMicros, ...usage }) => {
+      const runId = await seedRun(
+        "baseline",
+        chargesMicros.map(() => ({ markdown: "Original answer" })),
+      );
+      for (const [index, chargeMicros] of chargesMicros.entries()) {
+        const observationId = `${runId}:prompt-${index}`;
+        await seedFollowup(
+          observationId,
+          chargeMicros === null ? null : "Stored explanation",
+        );
+        await testDb.client.execute({
+          sql: `INSERT INTO ai_followup_operations
+            (observation_id, step, started_at, finalized_at, units, charge_micros)
+            VALUES (?, 1, '2026-09-05T11:59:00.000Z', ?, ?, ?)`,
+          args: [
+            observationId,
+            chargeMicros === null ? null : "2026-09-05T12:00:00.000Z",
+            chargeMicros === null ? null : 1,
+            chargeMicros,
+          ],
+        });
+      }
+
+      const input = { ...query, includeHistory: false, competitorGap: false };
+      await exportAiData(
+        { ...input, format: "json" },
+        "https://app.openseo.so",
+      );
+      expect(JSON.parse(r2Put.mock.calls[0][1])).toMatchObject({
+        run: { usage: [{ provider: "brightdata", ...usage }] },
+      });
+
+      await exportAiData({ ...input, format: "csv" }, "https://app.openseo.so");
+      const [header, row] = r2Put.mock.calls[1][1].split("\r\n");
+      expect(header.split(",").slice(-5)).toEqual([
+        '"run_legacy_provider_estimated_usd"',
+        '"run_legacy_provider_equivalent_usd"',
+        '"run_legacy_provider_confirmed_charge_usd"',
+        '"run_legacy_provider_unknown_operations"',
+        '"run_legacy_provider_confirmed_subtotal_usd"',
+      ]);
+      expect(row.split(",").slice(-5)).toEqual([
+        `"${usage.estimatedUsd}"`,
+        `"${usage.equivalentUsd}"`,
+        `"${usage.confirmedChargeUsd ?? ""}"`,
+        `"${usage.unknownOperations}"`,
+        `"${usage.confirmedSubtotalUsd ?? ""}"`,
+      ]);
+    },
+  );
+
   it("keeps Unicode pairs intact with staggered cuts and escaping", async () => {
     const prefix = '"\n'.repeat(3_999);
     const markdown = `${prefix}x😀b${'"\n😀'.repeat(5_000)}`;

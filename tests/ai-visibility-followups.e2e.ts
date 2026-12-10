@@ -246,6 +246,30 @@ test("MCP reports diagnostic status and usage separately from original answers",
   expect(sources.structuredContent).toMatchObject({ data: { rows: [] } });
 });
 
+test("a legacy export created through MCP can only be downloaded within its workspace", async () => {
+  const result = await ownerCall("export_ai_visibility_data", {
+    runId,
+    format: "csv",
+    engines: ["gemini"],
+  });
+  const { data } = structured(
+    result,
+    z.object({ data: z.object({ url: z.url() }) }),
+    "export_ai_visibility_data",
+  );
+  const url = new URL(data.url);
+  const path = url.pathname + url.search;
+  expect((await other.api.get(path)).status()).toBe(404);
+  const download = await owner.api.get(path);
+  await expect(download).toBeOK();
+  const csv = await download.text();
+  expect(csv).toContain('"run_legacy_provider_equivalent_usd"');
+  expect(csv).toContain('"Diagnostic answer from apify."');
+  expect(csv).toContain('"0.02","0.02","","0"');
+  expect(csv).not.toContain(`private-token-${runId}`);
+  expect(csv).not.toContain(`private-receipt-${runId}`);
+});
+
 test("the tracker displays a finished run's explanations and usage on first load", async ({
   browser,
   baseURL,

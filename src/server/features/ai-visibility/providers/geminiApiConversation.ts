@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { DiagnosticApiEngine } from "@/shared/ai-visibility";
 import type { OpenRouterAccess } from "@/server/lib/openrouter";
 import { normalizeAiAnswer } from "./dataforseoEvidence";
-import { ConversationProviderError } from "./conversationProviders";
+import { ConversationProviderError } from "./conversationProviderError";
 import {
   isExpectedGeminiApiIdentity,
   openRouterConversationProfiles,

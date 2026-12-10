@@ -26,9 +26,10 @@ export async function exportAiData(input: AiExportInput, baseUrl: string) {
       "NO_RESULTS",
       "There is no baseline or scheduled run to export. Select a manual run explicitly if that is the evidence you want.",
     );
-  const openRouterUsage = result.run?.usage?.find(
-    ({ provider }) => provider === "openrouter",
+  const usageByProvider = new Map(
+    result.run?.usage?.map((row) => [row.provider, row]),
   );
+  const openRouterUsage = usageByProvider.get("openrouter");
   const body =
     input.format === "json"
       ? JSON.stringify(
@@ -76,11 +77,27 @@ export async function exportAiData(input: AiExportInput, baseUrl: string) {
             "initial_turn_observed_search_country",
             "followup_turn_charge_status",
             "followup_turn_charge_usd",
+            "run_legacy_provider_estimated_usd",
+            "run_legacy_provider_equivalent_usd",
+            "run_legacy_provider_confirmed_charge_usd",
+            "run_legacy_provider_unknown_operations",
+            "run_legacy_provider_confirmed_subtotal_usd",
           ]
             .map(csvCell)
             .join(","),
-          ...answers.map((a) =>
-            [
+          ...answers.map((a) => {
+            const { followup } = a;
+            const provider = followup?.provider;
+            const legacyUsage =
+              provider && provider !== "openrouter"
+                ? usageByProvider.get(provider)
+                : undefined;
+            const identity = followup?.modelVerification;
+            const initialTurn = followup?.turns?.find(({ step }) => step === 1);
+            const followupTurn = followup?.turns?.find(
+              ({ step }) => step === 2,
+            );
+            return [
               a.observation.runId,
               a.observation.id,
               a.observation.prompt,
@@ -94,34 +111,37 @@ export async function exportAiData(input: AiExportInput, baseUrl: string) {
               a.sources.map((s) => s.url).join("; "),
               a.answerText,
               a.observation.methodology,
-              a.followup?.status,
-              a.followup?.provider,
-              a.followup?.prompt,
-              a.followup?.collectedAt,
-              a.followup?.sources.map((s) => s.url).join("; "),
-              a.followup?.answerMarkdown,
-              a.followup?.error,
-              a.followup?.modelVerification?.status,
-              a.followup?.modelVerification?.originalModel,
-              a.followup?.modelVerification?.originalProvider,
-              a.followup?.modelVerification?.followupModel,
-              a.followup?.modelVerification?.followupProvider,
+              followup?.status,
+              provider,
+              followup?.prompt,
+              followup?.collectedAt,
+              followup?.sources.map((s) => s.url).join("; "),
+              followup?.answerMarkdown,
+              followup?.error,
+              identity?.status,
+              identity?.originalModel,
+              identity?.originalProvider,
+              identity?.followupModel,
+              identity?.followupProvider,
               openRouterUsage?.estimatedUsd,
               openRouterUsage?.confirmedChargeUsd,
               a.webEvidence && JSON.stringify(a.webEvidence.search_results),
               a.webEvidence && JSON.stringify(a.webEvidence.fan_out_queries),
-              a.followup?.turns?.find(({ step }) => step === 1)?.status,
-              a.followup?.turns?.find(({ step }) => step === 1)?.chargeUsd,
-              a.followup?.turns?.find(({ step }) => step === 1)
-                ?.nativeSearchUsed,
-              a.followup?.turns?.find(({ step }) => step === 1)
-                ?.observedSearchCountry,
-              a.followup?.turns?.find(({ step }) => step === 2)?.status,
-              a.followup?.turns?.find(({ step }) => step === 2)?.chargeUsd,
+              initialTurn?.status,
+              initialTurn?.chargeUsd,
+              initialTurn?.nativeSearchUsed,
+              initialTurn?.observedSearchCountry,
+              followupTurn?.status,
+              followupTurn?.chargeUsd,
+              legacyUsage?.estimatedUsd,
+              legacyUsage?.equivalentUsd,
+              legacyUsage?.confirmedChargeUsd,
+              legacyUsage?.unknownOperations,
+              legacyUsage?.confirmedSubtotalUsd,
             ]
               .map(csvCell)
-              .join(","),
-          ),
+              .join(",");
+          }),
         ].join("\r\n");
   const id = crypto.randomUUID();
   const expiresAt = new Date(Date.now() + 3600_000).toISOString();

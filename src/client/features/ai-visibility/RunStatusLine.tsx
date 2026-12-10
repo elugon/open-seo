@@ -93,10 +93,12 @@ export function RunStatusLine({
                   ` · ${usage.unknownOperations} unconfirmed operations`}
                 {usage.confirmedChargeUsd != null
                   ? ` · ${followupCostUsd(usage.confirmedChargeUsd)} confirmed charge`
-                  : usage.provider === "openrouter" &&
-                    (usage.unknownOperations > 0
-                      ? " · Charge pending"
-                      : usage.confirmedUnits > 0 && " · Charge unavailable")}
+                  : usage.confirmedSubtotalUsd != null
+                    ? ` · ${followupCostUsd(usage.confirmedSubtotalUsd)} confirmed subtotal, total unconfirmed`
+                    : usage.provider === "openrouter" &&
+                      (usage.unknownOperations > 0
+                        ? " · Charge pending"
+                        : usage.confirmedUnits > 0 && " · Charge unavailable")}
                 {usage.equivalentUsd != null &&
                   ` · ${followupCostUsd(usage.equivalentUsd)} USD equivalent`}
                 {usage.provider === "openrouter" &&

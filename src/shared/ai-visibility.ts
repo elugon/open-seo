@@ -181,6 +181,7 @@ export interface AiRunProviderUsage {
   confirmedUnits: number;
   unknownOperations: number;
   equivalentUsd: number | null;
+  confirmedSubtotalUsd?: number | null;
   confirmedChargeUsd: number | null;
 }
 

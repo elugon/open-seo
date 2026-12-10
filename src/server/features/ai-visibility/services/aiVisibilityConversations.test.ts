@@ -3,46 +3,31 @@ import { randomUUID } from "node:crypto";
 import { AiVisibilityConversationRepository as conversations } from "../repositories/aiVisibilityConversationRepository";
 import { AiVisibilityRepository as repo } from "../repositories/AiVisibilityRepository";
 import { normalizeAiAnswer } from "../providers/dataforseoEvidence";
-import {
-  type dispatchConversation,
-  type pollConversation,
-} from "../providers/conversationProviders";
-import {
-  collectAiConversationBatch,
-  expireAiConversations,
-} from "./aiVisibilityConversations";
+import { collectAiConversationBatch } from "./aiVisibilityConversations";
 import { getRunConversationCosts } from "./aiVisibilityConversationReads";
 import { startRun } from "./aiVisibilityRuns";
-import { loadAiAnswer, loadAiResults } from "./aiVisibilityResults";
+import { loadAiAnswer } from "./aiVisibilityResults";
+import { saveAiAnswer } from "./aiVisibilityAnswerEvidence";
 import { estimateCost } from "./aiVisibilityCost";
 import { saveTracker } from "./aiVisibilitySetup";
 import { setSchedule } from "./aiVisibilitySchedule";
 import { configuration, customer } from "./aiVisibilityTestFixtures";
-const { testDb, dispatch, poll, workflow, providerEnv } = await vi.hoisted(
-  async () => {
-    const { createAiVisibilityTestDb } = await import("../aiVisibilityTestDb");
-    return {
-      testDb: await createAiVisibilityTestDb(),
-      workflow: { create: vi.fn(), get: vi.fn() },
-      dispatch: vi.fn<typeof dispatchConversation>(),
-      poll: vi.fn<typeof pollConversation>(),
-      providerEnv: vi.fn<(name: string) => Promise<string | undefined>>(),
-    };
-  },
-);
+const { testDb, workflow } = await vi.hoisted(async () => {
+  const { createAiVisibilityTestDb } = await import("../aiVisibilityTestDb");
+  return {
+    testDb: await createAiVisibilityTestDb(),
+    workflow: { create: vi.fn(), get: vi.fn() },
+  };
+});
 vi.mock("cloudflare:workers", () => ({
   env: { DATABASE_PROVIDER: "d1", AI_VISIBILITY_WORKFLOW: workflow },
 }));
 vi.mock("@/db", () => ({ db: testDb.db }));
 vi.mock("@/db/runBatch", () => ({ runBatch: testDb.runBatch }));
 vi.mock("@/server/lib/runtime-env", () => ({
-  getOptionalEnvValue: providerEnv,
+  getOptionalEnvValue: async (name: string) =>
+    name === "AUTH_MODE" ? "local_noauth" : "test-key",
   isHostedServerAuthMode: async () => false,
-}));
-vi.mock(import("../providers/conversationProviders"), async (original) => ({
-  ...(await original()),
-  dispatchConversation: dispatch,
-  pollConversation: poll,
 }));
 
 const projectId = "project";
@@ -72,16 +57,6 @@ beforeEach(async () => {
   workflow.get.mockResolvedValue({
     status: async () => ({ status: "running" }),
   });
-  providerEnv.mockImplementation(async (name) => {
-    if (name === "AUTH_MODE") return "local_noauth";
-    if (name === "AI_FOLLOWUP_MARKETS") return "ES:es";
-    if (name.includes("RESIDENTIAL")) return "0.0018";
-    if (name.includes("BRIGHTDATA") && name.includes("USD")) return "0.0015";
-    if (name.includes("APIFY") && name.includes("USD")) return "0.00022";
-    if (name.includes("SERPAPI") && name.includes("USD")) return "0.025";
-    return "test-key";
-  });
-  poll.mockResolvedValue({ original: answer, followup: explanation, units: 1 });
 });
 
 async function seedLegacyRun() {
@@ -125,164 +100,11 @@ async function seedLegacyRun() {
       status: "pending",
     })),
   );
-  return { run, rows: observations };
+  const [brightdata, apify, serpapi] = observations;
+  if (!brightdata || !apify || !serpapi)
+    throw new Error("Missing test observations");
+  return { run, rows: [brightdata, apify, serpapi] as const };
 }
-
-async function accepted(id: string, step = 1) {
-  expect(await conversations.claimOperation(id, step)).toBe(true);
-  await conversations.updateOperation(id, step, {
-    receipt: "accepted-" + step,
-  });
-}
-
-it("reconciles accepted legacy receipts and calculates visibility from the original answers", async () => {
-  const { run, rows } = await seedLegacyRun();
-  const ids = rows.map(({ id }) => id);
-  const serp = rows.find((row) => row.engine === "google_ai_mode")!;
-  for (const id of ids) await accepted(id);
-  await conversations.updateOperation(serp.id, 1, {
-    finalizedAt: new Date().toISOString(),
-    units: 1,
-    continuationToken: "private-token",
-  });
-  await accepted(serp.id, 2);
-  await collectAiConversationBatch(run.id, ids);
-  await collectAiConversationBatch(run.id, ids);
-  expect(dispatch).not.toHaveBeenCalled();
-  expect(poll).toHaveBeenCalledTimes(3);
-  expect(
-    poll.mock.calls.every(([request]) => request.prompt === originalPrompt),
-  ).toBe(true);
-  for (const { id } of rows) {
-    const detail = await loadAiAnswer({ projectId, observationId: id });
-    expect(detail).toMatchObject({
-      sources: [{ url: "https://other.example/" }],
-      followup: {
-        status: "completed",
-        answerMarkdown: explanation.answerMarkdown,
-        sources: [{ url: "https://openseo.so/examples" }],
-      },
-    });
-    expect(detail.followup?.prompt).toContain("OpenSEO");
-  }
-  expect(
-    (
-      await loadAiResults({
-        projectId,
-        runId: run.id,
-        limit: 10,
-        branded: "neutral",
-        competitorGap: false,
-        includeHistory: false,
-      })
-    ).summaries,
-  ).toContainEqual(
-    expect.objectContaining({
-      own: true,
-      answers: 3,
-      mentions: 0,
-      citations: 0,
-    }),
-  );
-  const costs = await getRunConversationCosts(run.id);
-  expect(costs?.followups).toMatchObject({ expected: 3, completed: 3 });
-  expect(costs?.usage.find(({ provider }) => provider === "serpapi")).toEqual({
-    provider: "serpapi",
-    estimatedUnits: 2,
-    confirmedUnits: 2,
-    equivalentUsd: 0.05,
-    unknownOperations: 0,
-    confirmedChargeUsd: null,
-    unit: "searches",
-    estimatedUsd: 0.05,
-  });
-  const tokens = await testDb.client.execute(
-    "select continuation_token from ai_followup_operations where continuation_token is not null",
-  );
-  expect(tokens.rows).toHaveLength(0);
-});
-
-it("preserves the original answer when a continuation has an unknown outcome and never buys it again", async () => {
-  const { run, rows } = await seedLegacyRun();
-  const id = rows.find((row) => row.engine === "google_ai_mode")!.id;
-  await accepted(id);
-  expect(await conversations.claimOperation(id, 2)).toBe(true);
-  await conversations.updateOperation(id, 2, {
-    startedAt: "2026-09-05T12:00:00.000Z",
-  });
-  poll.mockResolvedValueOnce({
-    original: answer,
-    continuationToken: "private-token",
-    units: 1,
-  });
-  await collectAiConversationBatch(run.id, [id]);
-  await collectAiConversationBatch(run.id, [id]);
-  expect(dispatch).not.toHaveBeenCalled();
-  expect(poll).toHaveBeenCalledTimes(1);
-  expect(await loadAiAnswer({ projectId, observationId: id })).toMatchObject({
-    answerMarkdown: answer.answerMarkdown,
-    followup: { status: "reconciliation_required", answerMarkdown: null },
-  });
-  const costs = await getRunConversationCosts(run.id);
-  expect(
-    costs?.usage.find(({ provider }) => provider === "serpapi"),
-  ).toMatchObject({
-    confirmedUnits: 1,
-    unknownOperations: 1,
-  });
-});
-
-it("keeps Apify evidence visible while waiting for the actor to confirm the charge", async () => {
-  const { run, rows } = await seedLegacyRun();
-  const id = rows.find((row) => row.engine === "gemini")!.id;
-  await accepted(id);
-  poll.mockResolvedValueOnce({
-    original: answer,
-    followup: explanation,
-    units: null,
-    pending: true,
-  });
-  poll.mockResolvedValueOnce({ units: 2, chargeUsd: 0.003 });
-
-  await collectAiConversationBatch(run.id, [id]);
-  expect(await loadAiAnswer({ projectId, observationId: id })).toMatchObject({
-    answerMarkdown: answer.answerMarkdown,
-    followup: {
-      status: "pending",
-      answerMarkdown: explanation.answerMarkdown,
-      sources: [{ url: "https://openseo.so/examples" }],
-    },
-  });
-  expect(
-    (await getRunConversationCosts(run.id))?.usage.find(
-      ({ provider }) => provider === "apify",
-    ),
-  ).toMatchObject({
-    confirmedUnits: 0,
-    unknownOperations: 1,
-    confirmedChargeUsd: null,
-  });
-
-  await collectAiConversationBatch(run.id, [id]);
-  expect(await loadAiAnswer({ projectId, observationId: id })).toMatchObject({
-    answerMarkdown: answer.answerMarkdown,
-    followup: {
-      status: "completed",
-      answerMarkdown: explanation.answerMarkdown,
-      sources: [{ url: "https://openseo.so/examples" }],
-    },
-  });
-  expect(
-    (await getRunConversationCosts(run.id))?.usage.find(
-      ({ provider }) => provider === "apify",
-    ),
-  ).toMatchObject({
-    confirmedUnits: 2,
-    unknownOperations: 0,
-    confirmedChargeUsd: 0.003,
-  });
-  expect(dispatch).not.toHaveBeenCalled();
-});
 
 it("rejects reactivating retired web conversations even if keys are present", async () => {
   await expect(
@@ -296,7 +118,6 @@ it("rejects reactivating retired web conversations even if keys are present", as
     message:
       "Web conversation providers were retired. Web tracking uses DataForSEO.",
   });
-  expect(dispatch).not.toHaveBeenCalled();
 });
 
 it("plans 75 DataForSEO observations even if the old tracker had explanations enabled", async () => {
@@ -325,18 +146,6 @@ it("plans 75 DataForSEO observations even if the old tracker had explanations en
   );
   expect(planned.every((row) => row.methodology === null)).toBe(true);
   expect(await getRunConversationCosts(run.id)).toBeNull();
-});
-
-it("cancels a queued legacy conversation with no accepted operation", async () => {
-  const { run, rows } = await seedLegacyRun();
-  const id = rows[0].id;
-  expect(await collectAiConversationBatch(run.id, [id])).toEqual([]);
-  expect(await conversations.getFollowup(id)).toMatchObject({
-    status: "unavailable",
-  });
-  expect(await conversations.getOperation(id, 1)).toBeNull();
-  expect(dispatch).not.toHaveBeenCalled();
-  expect(poll).not.toHaveBeenCalled();
 });
 
 it("saves the approved schedule when only the live baseline exceeds the retired cap", async () => {
@@ -379,26 +188,118 @@ it("leaves the schedule untouched when the queued price exceeds the retired cap"
   expect(workflow.create).not.toHaveBeenCalled();
 });
 
-it("expires unresolved receipts without rewriting completed explanations", async () => {
-  const { run, rows } = await seedLegacyRun();
-  const id = rows.find((row) => row.engine === "google_ai_mode")!.id;
-  for (const row of rows) await accepted(row.id);
-  await collectAiConversationBatch(run.id, [id]);
-  await expireAiConversations(run.id);
-  expect(await loadAiAnswer({ projectId, observationId: id })).toMatchObject({
+it("closes retired work during collection without contacting a provider or losing recorded evidence and charges", async () => {
+  const {
+    run,
+    rows: [brightdata, apify, serpapi],
+  } = await seedLegacyRun();
+  const brands = [{ own: true, name: "OpenSEO", domain: "openseo.so" }];
+  await saveAiAnswer(apify.id, answer, brands);
+  await saveAiAnswer(serpapi.id, answer, brands);
+  await conversations.saveFollowup(
+    apify.id,
+    { status: "completed", answerMarkdown: explanation.answerMarkdown },
+    explanation.citations,
+  );
+  for (const [id, step, receipt, finalizedAt, units, charge, token] of [
+    [apify.id, 1, "completed-receipt", run.createdAt, 2, 3000, null],
+    [serpapi.id, 1, "first-turn-receipt", run.createdAt, 1, null, "token"],
+    [serpapi.id, 2, "accepted-receipt", null, null, null, null],
+  ] as const) {
+    await testDb.client.execute({
+      sql: `INSERT INTO ai_followup_operations
+        (observation_id, step, receipt, started_at, finalized_at, units, charge_micros, continuation_token)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      args: [
+        id,
+        step,
+        receipt,
+        run.createdAt,
+        finalizedAt,
+        units,
+        charge,
+        token,
+      ],
+    });
+  }
+
+  const fetchProvider = vi
+    .spyOn(globalThis, "fetch")
+    .mockRejectedValue(new Error("Retired provider called"));
+  try {
+    const remaining = await collectAiConversationBatch(run.id, [
+      brightdata.id,
+      apify.id,
+      serpapi.id,
+    ]);
+    expect(fetchProvider).not.toHaveBeenCalled();
+    expect(remaining).toEqual([]);
+  } finally {
+    fetchProvider.mockRestore();
+  }
+  expect(
+    await loadAiAnswer({ projectId, observationId: apify.id }),
+  ).toMatchObject({
+    answerMarkdown: answer.answerMarkdown,
+    sources: [{ url: "https://other.example/" }],
     followup: {
       status: "completed",
       answerMarkdown: explanation.answerMarkdown,
+      sources: [{ url: "https://openseo.so/examples" }],
     },
   });
-  expect(await getRunConversationCosts(run.id)).toMatchObject({
+  expect(
+    await loadAiAnswer({ projectId, observationId: serpapi.id }),
+  ).toMatchObject({
+    answerMarkdown: answer.answerMarkdown,
+    followup: { status: "reconciliation_required", answerMarkdown: null },
+  });
+  expect(
+    await loadAiAnswer({ projectId, observationId: brightdata.id }),
+  ).toMatchObject({
+    followup: { status: "unavailable" },
+  });
+  const costs = await getRunConversationCosts(run.id);
+  expect(costs).toMatchObject({
     followups: {
       expected: 3,
       pending: 0,
       completed: 1,
-      failed: 0,
-      unavailable: 0,
-      unconfirmed: 2,
+      unavailable: 1,
+      unconfirmed: 1,
     },
   });
+  expect(
+    costs?.usage.find(({ provider }) => provider === "brightdata"),
+  ).toMatchObject({
+    confirmedUnits: 0,
+    estimatedUnits: 1,
+  });
+  expect(
+    costs?.usage.find(({ provider }) => provider === "apify"),
+  ).toMatchObject({
+    confirmedUnits: 2,
+    estimatedUnits: 2,
+    estimatedUsd: 0.00404,
+    confirmedChargeUsd: 0.003,
+  });
+  expect(
+    costs?.usage.find(({ provider }) => provider === "serpapi"),
+  ).toMatchObject({
+    confirmedUnits: 1,
+    estimatedUnits: 2,
+    equivalentUsd: 0.025,
+    unknownOperations: 1,
+    confirmedChargeUsd: null,
+  });
+  const result = await testDb.client.execute({
+    sql: "SELECT receipt, continuation_token FROM ai_followup_operations WHERE observation_id = ? ORDER BY step",
+    args: [serpapi.id],
+  });
+  expect(
+    result.rows.map((row) => [row.receipt, row.continuation_token]),
+  ).toEqual([
+    ["first-turn-receipt", null],
+    ["accepted-receipt", null],
+  ]);
 });

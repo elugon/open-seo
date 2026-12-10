@@ -22,9 +22,19 @@ export function followupProgress(run: z.infer<typeof aiRunOutput>) {
     run.web && apis.some(({ progress }) => progress)
       ? ` Web tracking: ${run.web.completed}/${run.web.expected} answers.`
       : "";
+  const historicalSubtotals = (run.usage ?? [])
+    .map(({ provider, confirmedChargeUsd, confirmedSubtotalUsd }) =>
+      provider !== "openrouter" &&
+      confirmedChargeUsd == null &&
+      confirmedSubtotalUsd != null
+        ? ` Confirmed subtotal for ${provider}: $${confirmedSubtotalUsd}. Provider total pending.`
+        : "",
+    )
+    .join("");
   return (
     followup +
     web +
+    historicalSubtotals +
     apis
       .map(({ engine, label, progress }) => {
         if (!progress) return "";

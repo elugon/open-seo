@@ -3,7 +3,7 @@ import {
   AiVisibilityRepository as repo,
   type RunRow,
 } from "../repositories/AiVisibilityRepository";
-import { ConversationProviderError } from "../providers/conversationProviders";
+import { ConversationProviderError } from "../providers/conversationProviderError";
 import { normalizeAiAnswer } from "../providers/dataforseoEvidence";
 import type * as Gemini from "../providers/geminiApiConversation";
 import { collectAiConversationBatch } from "./aiVisibilityConversations";
