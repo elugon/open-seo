@@ -14,6 +14,7 @@ import {
   getAiVisibilityTrendTool,
   exportAiVisibilityDataTool,
 } from "@/server/mcp/tools/ai-visibility-tools";
+import { geminiDiagnosticTool } from "@/server/mcp/tools/gemini-diagnostic";
 import {
   type CallToolResult,
   McpServer,
@@ -399,6 +400,7 @@ export function createOpenSeoMcpServer(
   }
 
   registerOpenSeoTools(register);
+  register(geminiDiagnosticTool);
 
   return server;
 }

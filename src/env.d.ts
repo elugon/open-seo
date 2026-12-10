@@ -127,17 +127,10 @@ declare namespace Cloudflare {
       >[0]["payload"]
     >;
     AI_VISIBILITY_WORKFLOW: Workflow<
-      (
-        | { runId: string }
-        | { setupProjectId: string; runSeededTracking?: boolean }
-      ) & {
-        customer: {
-          organizationId: string;
-          userId: string;
-          userEmail: string;
-          projectId?: string;
-        };
-      }
+      Parameters<
+        // oxlint-disable-next-line typescript-eslint/consistent-type-imports -- preserve ambient Env augmentation
+        import("./server").AiVisibilityWorkflow["run"]
+      >[0]["payload"]
     >;
 
     // OpenRouter API key for the SAM in-app chat agent.
