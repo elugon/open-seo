@@ -3,10 +3,7 @@ import type { DiagnosticApiEngine } from "@/shared/ai-visibility";
 import type { OpenRouterAccess } from "@/server/lib/openrouter";
 import { normalizeAiAnswer } from "./dataforseoEvidence";
 import { ConversationProviderError } from "./conversationProviderError";
-import {
-  isExpectedGeminiApiIdentity,
-  openRouterConversationProfiles,
-} from "./geminiApiEvidence";
+import { openRouterConversationProfiles } from "./geminiApiEvidence";
 
 import {
   fetchOpenRouterJson,
@@ -15,12 +12,25 @@ import {
   OPENROUTER,
 } from "./openRouterConversationTransport";
 
+import {
+  acceptsFollowupPrompt,
+  buildResponseReplay,
+  MAX_PROMPT_CHARS,
+  MAX_REPLAY_BYTES,
+  parseResponseReplay,
+  usedSearch,
+  verifiedNativeSearch,
+} from "./openRouterResponseReplay";
+import {
+  continueGeminiNativeChat,
+  isGeminiNativeChatContext,
+  startGeminiNativeChat,
+} from "./geminiNativeChat";
+
 export { isGeminiApiAccess } from "./openRouterConversationTransport";
 export { isExpectedGeminiApiIdentity } from "./geminiApiEvidence";
 
 const MAX_OUTPUT_TOKENS = 2_048;
-const MAX_PROMPT_CHARS = 2_000;
-const MAX_REPLAY_BYTES = 16_384;
 // Native search can fan out. This is an admission allowance, not a
 // provider-side hard limit on queries or the final charge.
 const ESTIMATED_SEARCH_QUERIES = 3;
@@ -78,28 +88,6 @@ const pinnedEndpoint = z.object({
   }),
 });
 
-const searchOutputSchema = z.looseObject({
-  type: z.enum(["web_search_call", "openrouter:web_search"]),
-});
-const completedSearchOutputSchema = searchOutputSchema.extend({
-  type: z.literal("web_search_call"),
-  status: z.literal("completed"),
-});
-const replayItemSchema = z.discriminatedUnion("type", [
-  z.looseObject({
-    type: z.literal("message"),
-    role: z.literal("assistant"),
-    content: z.array(z.unknown()).max(64),
-  }),
-  z.looseObject({ type: z.literal("reasoning") }),
-  searchOutputSchema,
-]);
-const replaySchema = z.object({
-  engine: z.enum(["gemini_api", "openai_api"]).default("gemini_api"),
-  prompt: z.string().min(1).max(MAX_PROMPT_CHARS),
-  instructions: z.string().max(300),
-  output: z.array(replayItemSchema).min(1).max(64),
-});
 export async function getGeminiApiPricing(
   access: OpenRouterAccess,
   options?: { nativeSearch?: false; engine?: DiagnosticApiEngine },
@@ -206,42 +194,6 @@ function requestFields(
   };
 }
 
-function usedSearch({
-  reply,
-  output,
-  pipeline,
-}: Awaited<ReturnType<typeof generateOpenRouterResponse>>) {
-  return (
-    pipeline.pluginSearch ||
-    pipeline.serverTools ||
-    pipeline.toolCallsExecuted ||
-    (reply.searchRequests ?? 0) > 0 ||
-    output.some((item) => searchOutputSchema.safeParse(item).success)
-  );
-}
-
-function verifiedNativeSearch(
-  {
-    reply,
-    output,
-    pipeline,
-  }: Awaited<ReturnType<typeof generateOpenRouterResponse>>,
-  engine: DiagnosticApiEngine,
-) {
-  const nativeSearchCall = output.some(
-    (item) => completedSearchOutputSchema.safeParse(item).success,
-  );
-  return (
-    isExpectedGeminiApiIdentity(reply, engine) &&
-    !pipeline.pluginSearch &&
-    !pipeline.sdkSearch &&
-    (nativeSearchCall ||
-      ((reply.searchRequests ?? 0) > 0 &&
-        (pipeline.nativeSearch ||
-          (!pipeline.serverTools && !pipeline.toolCallsExecuted))))
-  );
-}
-
 export async function startGeminiApiConversation(input: {
   access: OpenRouterAccess;
   prompt: string;
@@ -269,8 +221,16 @@ export async function startGeminiApiConversation(input: {
       ? "Responde en español para alguien en España. Antes de responder usa la búsqueda web y cita las fuentes que hayas consultado."
       : "Responde en español para alguien en España. Utiliza la búsqueda web cuando haga falta y cita las fuentes que uses."
     : "Responde en español para alguien en España. No busques en la web. Indica qué información no puedes verificar.";
+  const fields = requestFields(input.price, engine);
+  if (engine === "gemini_api" && nativeSearch && input.requireNativeSearch)
+    return startGeminiNativeChat(
+      input.access,
+      fields,
+      input.prompt,
+      instructions,
+    );
   const response = await generateOpenRouterResponse(input.access, engine, {
-    ...requestFields(input.price, engine),
+    ...fields,
     instructions,
     input: [{ role: "user", content: input.prompt }],
     ...(nativeSearch
@@ -287,7 +247,9 @@ export async function startGeminiApiConversation(input: {
           max_tool_calls: 1,
           include: [
             "reasoning.encrypted_content",
-            "web_search_call.action.sources",
+            ...(engine === "openai_api"
+              ? []
+              : ["web_search_call.action.sources"]),
           ],
         }
       : {
@@ -296,30 +258,16 @@ export async function startGeminiApiConversation(input: {
           include: ["reasoning.encrypted_content"],
         }),
   });
-  const { reply, output, completed, hasAssistantText, pipeline } = response;
-  const nativeSearchUsed = verifiedNativeSearch(response, engine);
-  const context = replaySchema.safeParse({
-    engine,
-    prompt: input.prompt,
-    instructions,
-    output,
-  });
-  const replay = context.success ? JSON.stringify(context.data) : "";
-  const eligible =
-    completed &&
-    hasAssistantText &&
-    !pipeline.compressed &&
-    (nativeSearch
-      ? !pipeline.pluginSearch && !pipeline.sdkSearch
-      : !usedSearch(response)) &&
-    reply.answer.answerMarkdown &&
-    isExpectedGeminiApiIdentity(reply, engine) &&
-    replay &&
-    new TextEncoder().encode(replay).byteLength <= MAX_REPLAY_BYTES;
   return {
-    ...reply,
-    nativeSearchUsed,
-    ...(eligible ? { continuationContext: replay } : {}),
+    ...response.reply,
+    nativeSearchUsed: verifiedNativeSearch(response, engine),
+    ...buildResponseReplay(
+      response,
+      engine,
+      input.prompt,
+      instructions,
+      nativeSearch,
+    ),
   };
 }
 
@@ -331,28 +279,23 @@ export async function continueGeminiApiConversation(input: {
   engine?: DiagnosticApiEngine;
 }) {
   const engine = input.engine ?? "gemini_api";
-  let context: z.infer<typeof replaySchema>;
-  try {
-    if (
-      !input.prompt.trim() ||
-      new TextEncoder().encode(input.prompt).byteLength > 3_900 ||
-      new TextEncoder().encode(input.context).byteLength > MAX_REPLAY_BYTES
-    ) {
-      throw new ConversationProviderError("rejected");
-    }
-    context = replaySchema.parse(JSON.parse(input.context));
-    if (
-      context.engine !== engine ||
-      !context.output.some((item) => item.type === "message")
-    ) {
-      throw new ConversationProviderError("rejected");
-    }
-  } catch {
+  if (!acceptsFollowupPrompt(input.prompt))
     throw new ConversationProviderError("rejected");
-  }
+  const instructions =
+    "Responde en español para alguien en España. Responde sobre tu respuesta anterior y usa solo la evidencia ya disponible. No busques en la web. Distingue las fuentes consultadas de las sugeridas. Indica cómo comprobar cada mejora.";
+  if (engine === "gemini_api" && isGeminiNativeChatContext(input.context))
+    return continueGeminiNativeChat(
+      input.access,
+      requestFields(input.price, engine),
+      input.context,
+      input.prompt,
+      instructions,
+    );
+  const context = parseResponseReplay(input.context, engine);
+  if (!context) throw new ConversationProviderError("rejected");
   const response = await generateOpenRouterResponse(input.access, engine, {
     ...requestFields(input.price, engine),
-    instructions: `${context.instructions} Esta vez responde sobre tu respuesta anterior y usa solo la evidencia ya disponible. Distingue las fuentes consultadas de las sugeridas. Indica cómo comprobar cada mejora.`,
+    instructions,
     input: [
       { role: "user", content: context.prompt },
       ...context.output,

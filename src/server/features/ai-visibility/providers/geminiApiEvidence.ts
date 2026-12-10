@@ -100,6 +100,7 @@ const usageSchema = z.object({
 const searchUsageSchema = z.object({
   web_search_requests: z.number().int().nonnegative().nullish(),
   tool_calls_executed: z.number().int().nonnegative().nullish(),
+  tool_calls_requested: z.number().int().nonnegative().nullish(),
 });
 
 export function isExpectedGeminiApiIdentity(
@@ -214,7 +215,9 @@ export function readGeminiApiResponse(
       sdkSearch: pipeline.some(
         ({ type, data }) => type === "server_tools" && data?.mode === "sdk",
       ),
-      toolCallsExecuted: (searchUsage?.tool_calls_executed ?? 0) > 0,
+      orchestratedToolCalls:
+        (searchUsage?.tool_calls_executed ?? 0) > 0 ||
+        (searchUsage?.tool_calls_requested ?? 0) > 0,
     },
     output: response.output,
     completed: response.status === "completed",

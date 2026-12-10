@@ -1,0 +1,237 @@
+import { z } from "zod";
+import type { OpenRouterAccess } from "@/server/lib/openrouter";
+import { ConversationProviderError } from "./conversationProviderError";
+import { normalizeAiAnswer } from "./dataforseoEvidence";
+import { readGeminiApiResponse } from "./geminiApiEvidence";
+import {
+  fetchOpenRouterJson,
+  getOpenRouterGenerationCharge,
+  isGeminiApiAccess,
+  OPENROUTER,
+} from "./openRouterConversationTransport";
+import {
+  acceptsFollowupPrompt,
+  continuationIssueFor,
+  encodeReplayContext,
+  MAX_PROMPT_CHARS,
+  parseReplayJson,
+  usedSearch,
+  verifiedNativeSearch,
+} from "./openRouterResponseReplay";
+
+type RequestFields = {
+  model: string;
+  provider: object;
+  max_output_tokens: number;
+  reasoning: object;
+};
+
+const transport = "gemini_native_chat";
+// OpenRouter executes native search itself. A client-side tool call cannot
+// be replayed as a finished assistant answer without its missing result.
+const noToolCalls = z.array(z.unknown()).max(0).nullish();
+const assistantReplay = z.object({
+  role: z.literal("assistant"),
+  content: z.string().min(1),
+  reasoning: z.string().nullish(),
+  reasoning_details: z.array(z.looseObject({ type: z.string() })).nullish(),
+  tool_calls: noToolCalls,
+});
+const chatReplay = z.object({
+  transport: z.literal(transport),
+  prompt: z.string().min(1).max(MAX_PROMPT_CHARS),
+  assistant: assistantReplay,
+});
+const chatResponse = z.object({
+  id: z.unknown().optional(),
+  model: z.unknown().optional(),
+  provider: z.unknown().optional(),
+  openrouter_metadata: z.unknown().optional(),
+  usage: z.unknown().optional(),
+  choices: z.array(z.unknown()).optional(),
+});
+const chatChoice = z.object({
+  finish_reason: z.unknown().optional(),
+  message: z.looseObject({
+    role: z.literal("assistant"),
+    content: z.string().nullish(),
+  }),
+});
+const urlAnnotation = z.object({
+  type: z.literal("url_citation"),
+  url_citation: z.object({ url: z.string(), title: z.string().nullish() }),
+});
+const annotationsSchema = z.array(z.unknown()).max(500);
+const emptyAnswer = () => normalizeAiAnswer(null, []);
+
+function chatFields(fields: RequestFields) {
+  return {
+    model: fields.model,
+    provider: fields.provider,
+    max_completion_tokens: fields.max_output_tokens,
+    reasoning: fields.reasoning,
+    plugins: [{ id: "web", enabled: false }],
+    stream: false,
+  };
+}
+
+async function generate(access: OpenRouterAccess, request: object) {
+  if (!isGeminiApiAccess(access))
+    throw new ConversationProviderError("rejected");
+  const parsed = chatResponse.safeParse(
+    await fetchOpenRouterJson(
+      `${OPENROUTER}/chat/completions`,
+      access.apiKey.trim(),
+      request,
+    ),
+  );
+  if (!parsed.success) throw new ConversationProviderError("ambiguous");
+  const { choices, ...evidence } = parsed.data;
+  const choice =
+    choices?.length === 1 ? chatChoice.safeParse(choices[0]).data : undefined;
+  const message = choice?.message;
+  const annotations = annotationsSchema.safeParse(message?.annotations).data;
+  const result = readGeminiApiResponse(
+    {
+      ...evidence,
+      status: choice?.finish_reason === "stop" ? "completed" : "incomplete",
+      output: message?.content
+        ? [
+            {
+              type: "message",
+              role: message.role,
+              content: [
+                {
+                  type: "output_text",
+                  text: message.content,
+                  annotations: (annotations ?? []).flatMap((annotation) => {
+                    const item = urlAnnotation.safeParse(annotation);
+                    return item.success
+                      ? [{ type: item.data.type, ...item.data.url_citation }]
+                      : [];
+                  }),
+                },
+              ],
+            },
+          ]
+        : [],
+    },
+    "gemini_api",
+  );
+  if (!result) throw new ConversationProviderError("ambiguous");
+  const { receipt, costUsd } = result.reply;
+  return {
+    ...result,
+    message,
+    reply: {
+      ...result.reply,
+      costUsd:
+        costUsd ??
+        (receipt ? await getOpenRouterGenerationCharge(access, receipt) : null),
+    },
+  };
+}
+
+function replayChat(
+  response: Awaited<ReturnType<typeof generate>>,
+  prompt: string,
+) {
+  const continuationIssue = continuationIssueFor(response, "gemini_api", true);
+  if (continuationIssue) return { continuationIssue };
+  const parsed = chatReplay.safeParse({
+    transport,
+    prompt,
+    assistant: response.message,
+  });
+  if (!parsed.success)
+    return {
+      continuationIssue:
+        "OpenRouter returned history in a format that cannot be replayed.",
+    };
+  const { role, content, reasoning, reasoning_details } = parsed.data.assistant;
+  return encodeReplayContext({
+    transport,
+    prompt,
+    assistant: {
+      role,
+      content,
+      ...(reasoning_details?.length
+        ? { reasoning_details }
+        : reasoning
+          ? { reasoning }
+          : {}),
+    },
+  });
+}
+
+export function isGeminiNativeChatContext(context: string) {
+  return z
+    .object({ transport: z.literal(transport) })
+    .safeParse(parseReplayJson(context)).success;
+}
+
+export async function startGeminiNativeChat(
+  access: OpenRouterAccess,
+  fields: RequestFields,
+  prompt: string,
+  instructions: string,
+) {
+  const response = await generate(access, {
+    ...chatFields(fields),
+    messages: [
+      { role: "system", content: instructions },
+      { role: "user", content: prompt },
+    ],
+    tools: [
+      {
+        type: "openrouter:web_search",
+        parameters: {
+          engine: "native",
+          user_location: { type: "approximate", country: "ES" },
+        },
+      },
+    ],
+    stop_server_tools_when: [{ type: "step_count_is", step_count: 1 }],
+  });
+  return {
+    ...response.reply,
+    nativeSearchUsed: verifiedNativeSearch(response, "gemini_api"),
+    ...replayChat(response, prompt),
+  };
+}
+
+export async function continueGeminiNativeChat(
+  access: OpenRouterAccess,
+  fields: RequestFields,
+  context: string,
+  prompt: string,
+  instructions: string,
+) {
+  const replay = chatReplay.safeParse(parseReplayJson(context));
+  if (!replay.success || !acceptsFollowupPrompt(prompt))
+    throw new ConversationProviderError("rejected");
+  const { prompt: previousPrompt, assistant } = replay.data;
+  const response = await generate(access, {
+    ...chatFields(fields),
+    messages: [
+      { role: "system", content: instructions },
+      { role: "user", content: previousPrompt },
+      assistant,
+      { role: "user", content: prompt },
+    ],
+    tools: [],
+    tool_choice: "none",
+  });
+  const answer =
+    response.completed &&
+    noToolCalls.safeParse(response.message?.tool_calls).success &&
+    !usedSearch(response) &&
+    !response.pipeline.compressed
+      ? response.reply.answer
+      : emptyAnswer();
+  return {
+    ...response.reply,
+    answer,
+    nativeSearchUsed: verifiedNativeSearch(response, "gemini_api"),
+  };
+}
