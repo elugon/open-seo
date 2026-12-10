@@ -209,6 +209,30 @@ it("withholds a synthetic explanation that failed to recall the first turn", asy
   });
 });
 
+it("records the charge and stops after unexpected native search in the synthetic continuation", async () => {
+  second.mockResolvedValueOnce({
+    ...reply,
+    nativeSearchUsed: true,
+    searchRequests: 0,
+  });
+
+  expect(await run()).toMatchObject({
+    confirmedCostUsd: 0.02,
+    costComplete: true,
+    cases: [
+      {
+        kind: "synthetic",
+        status: "unverified",
+        reason: "OpenRouter reported unexpected search usage.",
+        second: { costUsd: 0.01 },
+        explanation: null,
+      },
+      { kind: "project", status: "skipped", first: null },
+    ],
+  });
+  expect(first).toHaveBeenCalledTimes(1);
+});
+
 it("stops the batch when OpenRouter may have accepted the first request", async () => {
   first.mockRejectedValueOnce(new ConversationProviderError("ambiguous"));
 

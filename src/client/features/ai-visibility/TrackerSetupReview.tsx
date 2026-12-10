@@ -57,12 +57,12 @@ export function TrackerSetupReview({
             : "Track weekly to collect fresh answers once a week. A tracker that has never run on a schedule also runs its first check now."}
       </p>
       <dl className="grid grid-cols-2 gap-4 rounded-lg border p-4 text-sm border-border">
-        {review.patch.followupsEnabled !== undefined && (
+        <TrackingSwitchReview patch={review.patch} />
+        {review.patch.engines && (
           <div>
-            <dt className="text-muted-foreground">AI explanations</dt>
+            <dt className="text-muted-foreground">Web engines</dt>
             <dd className="mt-1">
-              <TrackingSwitchReview patch={review.patch} />
-              {review.patch.engines?.map((engine) => (
+              {review.patch.engines.map((engine) => (
                 <EngineLabel key={engine} engine={engine} />
               ))}
             </dd>

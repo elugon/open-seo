@@ -91,6 +91,22 @@ export async function reconcileAiRun(run: RunRow): Promise<RunRow> {
   return (await repo.getRunInternal(run.id)) ?? run;
 }
 
+/** Keeps DataForSEO collection within the retired web tracking approval. */
+export function requireLegacyWebCost(
+  tracker: ConfigurationRows["tracker"],
+  costUsd: number,
+) {
+  if (
+    tracker.followupsEnabled &&
+    (tracker.followupsMaxCostMicros === null ||
+      usdMicros(costUsd) > tracker.followupsMaxCostMicros)
+  )
+    throw new AiVisibilityError(
+      "COST_LIMIT_EXCEEDED",
+      "Review the new DataForSEO estimate and turn off retired web conversations before scheduling this tracker.",
+    );
+}
+
 /** Admits legacy collection and the independently capped Gemini addition. */
 async function admitRun(
   config: ConfigurationRows,
@@ -106,21 +122,17 @@ async function admitRun(
       ? await quoteAiCheck(config, promptIds)
       : null;
   const skipReasons = new Map<DiagnosticApiEngine, string>();
-  if (
-    quote &&
-    tracker.followupsEnabled &&
-    trigger !== "manual" &&
-    (tracker.followupsMaxCostMicros === null ||
-      usdMicros(
+  if (quote && trigger !== "manual") {
+    try {
+      requireLegacyWebCost(
+        tracker,
         quote.legacy[trigger === "scheduled" ? "scheduled" : "manual"].costUsd,
-      ) > tracker.followupsMaxCostMicros)
-  ) {
-    const error = new AiVisibilityError(
-      "COST_LIMIT_EXCEEDED",
-      "Review the new DataForSEO estimate and turn off retired web conversations before scheduling this tracker.",
-    );
-    await repo.updateTracker(tracker.id, { lastSkipReason: error.reason });
-    throw error;
+      );
+    } catch (error) {
+      if (error instanceof AiVisibilityError)
+        await repo.updateTracker(tracker.id, { lastSkipReason: error.reason });
+      throw error;
+    }
   }
   if (quote) {
     for (const [engine, api, cap] of [

@@ -108,10 +108,10 @@ export async function geminiDiagnostic(
       "Select an active saved prompt in a project with a website.",
     );
   const { locationCode, languageCode } = config.tracker;
-  const { access, reason } = await getGeminiApiAccess({
-    locationCode,
-    languageCode,
-  });
+  const { access, reason } = await getGeminiApiAccess(
+    { locationCode, languageCode },
+    engine,
+  );
   const price =
     access &&
     (await getGeminiApiPricing(access, {

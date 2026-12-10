@@ -278,10 +278,10 @@ export const setAiVisibilityScheduleTool = defineAiTool({
   readOnly: false,
   openWorld: true,
   description:
-    "Turn AI visibility tracking on at a daily, weekly, or monthly cadence, change the cadence or run time, or pause future checks. An enabled schedule spends credits on every check, and checks stop when credits run out. The first enable queues one baseline check and returns its run: read that run instead of buying another check. Pausing lets a running check finish. For what a check costs, use estimate_ai_visibility_cost; for a one-off check now, use run_ai_visibility_check.",
+    "Turn AI visibility tracking on at a daily, weekly, or monthly cadence, change the cadence or run time, or pause future checks. An enabled schedule spends credits on every check, and checks stop when credits run out. The first enable queues one baseline check when its cost is approved and returns that run. Read that run instead of buying another check. Pausing lets a running check finish. For what a check costs, use estimate_ai_visibility_cost; for a one-off check now, use run_ai_visibility_check.",
   execute: (s, a, b) => s.setSchedule(a, b),
   summarize: (d) =>
-    `AI tracking ${d.state.tracker?.enabled ? `enabled ${d.state.tracker.scheduleInterval}, next check ${d.state.tracker.nextCheckAt}` : "paused"}.${d.run ? ` Run ${d.run.id}: ${d.run.completed}/${d.run.expected} completed.${followupProgress(d.run)} ${runNextAction(d.run)}` : d.state.tracker?.enabled && d.state.tracker.lastSkipReason === "INSUFFICIENT_CREDITS" ? " No baseline check ran because the account is out of credits, and scheduled checks are skipped until credits are added." : ""}`,
+    `AI tracking ${d.state.tracker?.enabled ? `enabled ${d.state.tracker.scheduleInterval}, next check ${d.state.tracker.nextCheckAt}` : "paused"}.${d.run ? ` Run ${d.run.id}: ${d.run.completed}/${d.run.expected} completed.${followupProgress(d.run)} ${runNextAction(d.run)}` : d.state.tracker?.enabled && d.state.tracker.lastSkipReason === "INSUFFICIENT_CREDITS" ? " No baseline check ran because the account is out of credits, and scheduled checks are skipped until credits are added." : d.state.tracker?.enabled && d.state.tracker.lastSkipReason === "COST_LIMIT_EXCEEDED" ? " The live baseline was skipped because it exceeded the approved limit." : ""}`,
 });
 export const runAiVisibilityCheckTool = defineAiTool({
   name: "run_ai_visibility_check",

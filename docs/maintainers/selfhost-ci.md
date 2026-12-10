@@ -26,14 +26,18 @@ Before rolling back to a Worker version without project permissions, restrict th
 
 ## AI visibility diagnostics
 
-On self-hosted installations, the Gemini API and OpenAI API series use the existing OpenRouter connection for Spanish tracking in Spain. Both are off by default. The project owner can quote and approve each series separately. The default visibility report measures the regular tracker engines through DataForSEO.
+On self-hosted installations, the Gemini API and OpenAI API series use the existing OpenRouter connection for Spanish tracking in Spain. Both are off by default. Users with permission to edit the tracker can quote and approve each recurring series separately. On a shared Cloudflare Access installation, the one-off MCP diagnostic requires the workspace `owner` role as well as project access. The default visibility report measures the regular tracker engines through DataForSEO.
 
-Use `openrouter_api_diagnostic` to quote a saved prompt before enabling a series. Supply `quotePromptId` for the free quote. After the operator approves the budget, start with the same project, engine and fresh request ID, a prompt ID and the approved maximum. Check both snapshots and routes, the synthetic continuity check, the representative prompt's native search and citations, and each confirmed charge. Keep the same request ID when polling. The search allowance is an estimate because a provider may make multiple queries in one turn.
+Call `openrouter_api_diagnostic` with `projectId`, `engine`, a fresh UUIDv7 `requestId`, and the saved prompt ID as `quotePromptId`. This is a free quote. After the operator approves the budget, use the same project, engine and request ID with `start: { promptId, maxCostUsd }` in place of `quotePromptId`. To read the result, send only the same `projectId`, `engine` and `requestId`.
+
+Check both snapshots and routes, the synthetic continuity check, the representative prompt's native search and citations, and each confirmed charge. The search allowance is an estimate because a provider may make multiple queries in one turn.
 
 Approve a per-run cap for each series in tracking settings. Verify the first scheduled run and its provider usage through MCP. Disable the affected series in the tracker if verification fails or spend is unexpected. Results and billing history remain readable.
 
 ## Retire the web conversation providers
 
 New Bright Data, Apify and SerpApi conversations are closed. Existing credentials can support retrieval of accepted receipts during the transition. Old project settings can be cleared in tracking configuration. Regular checks use DataForSEO, and an existing recurrent web cap still applies until the project clears that legacy setting.
+
+Before rolling back to a Worker that can still buy web conversations, use `save_ai_visibility_tracker` with `followupsEnabled: false` on every affected tracker while the current version is active. Verify the setting for each project with `get_ai_visibility_tracker` before restoring the older version. Keep the provider credentials needed to read accepted receipts during reconciliation.
 
 Before removing the receipt readers, inventory active runs and operations for these three methodologies across the installation. Count unfinished rows with and without receipts, and record unresolved charges for operator reconciliation. Keep credentials and receipt values out of the report. Record that every accepted operation has a result, a terminal outcome or an outstanding reconciliation record before removing the readers. Preserve observations, explanations, sources and recorded costs.

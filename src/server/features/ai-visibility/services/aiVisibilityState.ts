@@ -22,7 +22,7 @@ import {
 import { aiRunView } from "./aiVisibilityResults";
 import { reconcileAiRun } from "./aiVisibilityRuns";
 import { hasDataforseoAccess } from "@/server/lib/provider-access";
-import { getGeminiApiAccess } from "./aiVisibilityGeminiApiConfig";
+import { getDiagnosticApiAvailability } from "./aiVisibilityGeminiApiConfig";
 
 const CONSUMER_NOTE =
   "One consumer-site answer. Collects in any project market country except unsupportedLocationCodes.";
@@ -76,14 +76,10 @@ export async function getTracker(input: {
     }));
   const market = config?.tracker ?? project;
   const supportedInstallation = await followupsSupportedInstallation();
-  const geminiApiAccess =
-    market && supportedInstallation ? await getGeminiApiAccess(market) : null;
-  const geminiApiAvailability = geminiApiAccess
-    ? {
-        available: geminiApiAccess.reason === null,
-        reason: geminiApiAccess.reason,
-      }
-    : undefined;
+  const availability =
+    market && supportedInstallation
+      ? await getDiagnosticApiAvailability(market)
+      : undefined;
   const followupAvailability = supportedInstallation
     ? aiEngineSchema.options.filter(supportsFollowup).map((engine) => ({
         engine,
@@ -97,8 +93,7 @@ export async function getTracker(input: {
     return {
       configured: false,
       followupAvailability,
-      geminiApiAvailability,
-      openaiApiAvailability: geminiApiAvailability,
+      ...availability,
       tracker: null,
       topics: [],
       prompts: [],
@@ -112,8 +107,7 @@ export async function getTracker(input: {
   return {
     configured: true,
     followupAvailability,
-    geminiApiAvailability,
-    openaiApiAvailability: geminiApiAvailability,
+    ...availability,
     tracker: {
       id: tracker.id,
       projectId: tracker.projectId,

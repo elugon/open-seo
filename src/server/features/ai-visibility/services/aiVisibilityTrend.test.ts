@@ -128,6 +128,26 @@ describe("loadAiTrend", () => {
     },
   );
 
+  it("excludes runs without observations for the selected engine", async () => {
+    mocks.listTrendRuns.mockResolvedValue([run("old", 10), run("new", 1)]);
+    mocks.getTrendObservations.mockResolvedValue([
+      answer("old", "a", false, {
+        engine: "gemini_api",
+        methodology: "openrouter",
+      }),
+      answer("new", "a", true, {
+        engine: "openai_api",
+        methodology: "openrouter",
+      }),
+    ]);
+
+    const trend = await loadAiTrend({ ...input, engines: ["openai_api"] });
+
+    expect(trend.previous.coverage.runs).toBe(0);
+    expect(trend.comparison).toBe("no_previous");
+    expect(trend.runs.map(({ runId }) => runId)).toEqual(["new"]);
+  });
+
   it("does not count failed collections as lost visibility", async () => {
     // "new" collected one of two answers.
     mocks.listTrendRuns.mockResolvedValue([run("old", 10), run("new", 1)]);

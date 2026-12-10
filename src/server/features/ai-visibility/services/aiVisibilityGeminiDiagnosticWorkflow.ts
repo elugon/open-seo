@@ -162,7 +162,10 @@ export async function runGeminiDiagnostic(
       `${input.engine === "openai_api" ? "openai" : "gemini"}-diagnostic-${item.kind}-${turn}`,
       SINGLE_ATTEMPT,
       async () => {
-        const { access, reason } = await getGeminiApiAccess(input);
+        const { access, reason } = await getGeminiApiAccess(
+          input,
+          input.engine,
+        );
         if (!access) return { status: "unavailable", reason } as const;
         try {
           return { status: "received", reply: await send(access) } as const;

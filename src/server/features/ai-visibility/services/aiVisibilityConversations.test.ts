@@ -16,6 +16,7 @@ import { startRun } from "./aiVisibilityRuns";
 import { loadAiAnswer, loadAiResults } from "./aiVisibilityResults";
 import { estimateCost } from "./aiVisibilityCost";
 import { saveTracker } from "./aiVisibilitySetup";
+import { setSchedule } from "./aiVisibilitySchedule";
 import { configuration, customer } from "./aiVisibilityTestFixtures";
 const { testDb, dispatch, poll, workflow, providerEnv } = await vi.hoisted(
   async () => {
@@ -338,15 +339,43 @@ it("cancels a queued legacy conversation with no accepted operation", async () =
   expect(poll).not.toHaveBeenCalled();
 });
 
-it("blocks a live baseline when the retired configuration approved only the lower weekly rate", async () => {
+it("saves the approved schedule when only the live baseline exceeds the retired cap", async () => {
   await testDb.client.execute(
-    "update ai_trackers set followups_enabled = 1, followups_max_cost_micros = 6000",
+    "update ai_trackers set enabled = 0, followups_enabled = 1, followups_max_cost_micros = 6000",
   );
-  const config = await repo.getConfiguration(projectId);
-  if (!config) throw new Error("Missing test tracker");
-  await expect(startRun(config, "baseline", customer)).rejects.toMatchObject({
-    reason: "COST_LIMIT_EXCEEDED",
+
+  const result = await setSchedule(
+    { projectId, enabled: true, scheduleInterval: "monthly" },
+    customer,
+  );
+
+  expect(result).toMatchObject({
+    state: {
+      tracker: {
+        enabled: true,
+        scheduleInterval: "monthly",
+        lastSkipReason: "COST_LIMIT_EXCEEDED",
+      },
+    },
+    run: null,
   });
+  expect(workflow.create).not.toHaveBeenCalled();
+});
+
+it("leaves the schedule untouched when the queued price exceeds the retired cap", async () => {
+  await testDb.client.execute(
+    "update ai_trackers set enabled = 0, followups_enabled = 1, followups_max_cost_micros = 3599",
+  );
+  const previous = await repo.getTracker(projectId);
+
+  await expect(
+    setSchedule(
+      { projectId, enabled: true, scheduleInterval: "monthly" },
+      customer,
+    ),
+  ).rejects.toMatchObject({ reason: "COST_LIMIT_EXCEEDED" });
+
+  expect(await repo.getTracker(projectId)).toEqual(previous);
   expect(workflow.create).not.toHaveBeenCalled();
 });
 

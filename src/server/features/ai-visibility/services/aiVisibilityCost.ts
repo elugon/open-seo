@@ -70,7 +70,7 @@ async function quoteGeminiApi(
   observations: number,
   engine: DiagnosticApiEngine,
 ) {
-  const { access, reason } = await getGeminiApiAccess(tracker);
+  const { access, reason } = await getGeminiApiAccess(tracker, engine);
   const pricing = access ? await getGeminiApiPricing(access, { engine }) : null;
   if (!pricing)
     return {
@@ -229,7 +229,9 @@ export function requireGeminiApiQuote(
     (capMicros === null || geminiApi.totalMicros > capMicros)
   )
     throw new AiVisibilityError(
-      "GEMINI_API_COST_LIMIT_EXCEEDED",
+      engine === "openai_api"
+        ? "OPENAI_API_COST_LIMIT_EXCEEDED"
+        : "GEMINI_API_COST_LIMIT_EXCEEDED",
       `Review the updated ${label} estimate and approve a new maximum before collecting conversations.`,
     );
   return geminiApi;

@@ -140,7 +140,7 @@ export async function collectGeminiApiPair(input: {
   }
   const [tracker, { access, reason }] = await Promise.all([
     repo.getTracker(run.projectId),
-    getGeminiApiAccess(run),
+    getGeminiApiAccess(run, engine),
   ]);
   const enabled =
     engine === "gemini_api"

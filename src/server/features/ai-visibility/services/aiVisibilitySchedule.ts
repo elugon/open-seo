@@ -1,5 +1,6 @@
 import { AppError } from "@/server/lib/errors";
 import { AiVisibilityRepository as repo } from "../repositories/AiVisibilityRepository";
+import { quoteAiCheck } from "./aiVisibilityCost";
 import { AiVisibilityError } from "./aiVisibilityErrors";
 import { activeAiPrompts } from "./aiVisibilityConfiguration";
 import type { BillingCustomerContext } from "@/server/billing/subscription";
@@ -8,7 +9,7 @@ import type { SetAiScheduleInput } from "@/types/schemas/ai-visibility";
 import { computeNextCheckAt } from "@/shared/rank-tracking";
 import { requireConfiguration } from "./aiVisibilityMutation";
 import { getTracker } from "./aiVisibilityState";
-import { startRun } from "./aiVisibilityRuns";
+import { requireLegacyWebCost, startRun } from "./aiVisibilityRuns";
 import { hasDataforseoAccess } from "@/server/lib/provider-access";
 
 /**
@@ -38,6 +39,10 @@ export async function setSchedule(
       "PROVIDER_NOT_CONFIGURED",
       "Configure DataForSEO before enabling collection. Setup remains available.",
     );
+  if (tracker.followupsEnabled) {
+    const quote = await quoteAiCheck(config);
+    requireLegacyWebCost(tracker, quote.legacy.scheduled.costUsd);
+  }
   const scheduleInterval = input.scheduleInterval ?? tracker.scheduleInterval;
   // The stored next check is the chosen slot. An unchanged schedule keeps it.
   const nextCheckAt =
@@ -57,14 +62,18 @@ export async function setSchedule(
     try {
       run = await startRun(config, "baseline", billing);
     } catch (error) {
-      // A check already running stands in for the baseline. Without credits
-      // the schedule still saves, and the tracker says why no check ran.
+      // The scheduled price was approved above. The more expensive live
+      // baseline can still be skipped, with its reason stored on the tracker.
       const runInProgress =
         error instanceof AiVisibilityError &&
         error.reason === "RUN_IN_PROGRESS";
       const noCredits =
         error instanceof AppError && error.code === "INSUFFICIENT_CREDITS";
-      if (!runInProgress && !noCredits) throw error;
+      const baselineOverCap =
+        tracker.followupsEnabled &&
+        error instanceof AiVisibilityError &&
+        error.reason === "COST_LIMIT_EXCEEDED";
+      if (!runInProgress && !noCredits && !baselineOverCap) throw error;
     }
   }
   return { state: await getTracker(input), run };
