@@ -45,12 +45,16 @@ function response(
   metadata: object = {},
   searchRequests = 0,
   callsRequested = 0,
+  finishReason = "stop",
 ) {
   return Response.json({
     id: "gen_chat",
     model: "google/gemini-3.8-flash",
     choices: [
-      { finish_reason: "stop", message: { role: "assistant", ...message } },
+      {
+        finish_reason: finishReason,
+        message: { role: "assistant", ...message },
+      },
     ],
     openrouter_metadata: {
       endpoints: { available: [{ selected: true, model, provider }] },
@@ -68,7 +72,7 @@ function response(
 
 afterEach(() => vi.unstubAllGlobals());
 
-it("reads native citations, then replays the exact answer and reasoning on the pinned Gemini route", async () => {
+it("replays the exact answer, reasoning, and annotation-only citation on the pinned Gemini route", async () => {
   const fetch = vi
     .fn<typeof globalThis.fetch>()
     .mockResolvedValueOnce(
@@ -134,11 +138,41 @@ it("reads native citations, then replays the exact answer and reasoning on the p
       { role: "system" },
       { role: "user", content: prompt },
       { role: "assistant", content: text, reasoning_details: reasoningDetails },
-      { role: "user", content: followup },
+      {
+        role: "user",
+        content: `${followup}\n\nURLs citadas por el proveedor en el primer turno:\n["https://evidence.test/guide"]`,
+      },
     ],
     tools: [],
     tool_choice: "none",
   });
+});
+
+it("keeps the original answer and charge when native Gemini runs out of output tokens", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi
+      .fn()
+      .mockResolvedValue(
+        response(
+          { content: text, annotations: [citation] },
+          nativeSearch,
+          1,
+          0,
+          "length",
+        ),
+      ),
+  );
+  const first = await startGeminiApiConversation(representative);
+  expect(first).toMatchObject({
+    costUsd: 0.001234567,
+    answer: {
+      answerMarkdown: text,
+      citations: [{ url: citation.url_citation.url }],
+    },
+    continuationIssue: "OpenRouter did not complete the first response.",
+  });
+  expect(first.continuationContext).toBeUndefined();
 });
 
 it("does not attest native search using an orchestration counter and citations alone", async () => {
