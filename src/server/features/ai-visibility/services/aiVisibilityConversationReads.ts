@@ -137,7 +137,10 @@ export async function getRunConversationCosts(runId: string) {
     string,
     Omit<
       AiRunProviderUsage,
-      "estimatedUsd" | "equivalentUsd" | "confirmedChargeUsd"
+      | "estimatedUsd"
+      | "equivalentUsd"
+      | "confirmedChargeUsd"
+      | "confirmedSubtotalUsd"
     > & {
       estimatedMicros: number;
       equivalentMicros: number;
@@ -263,16 +266,20 @@ export async function getRunConversationCosts(runId: string) {
         chargeUsd,
         chargeIncomplete,
         ...summary
-      }) => ({
-        ...summary,
-        estimatedUsd: estimatedMicros / 1e6,
-        equivalentUsd:
-          summary.provider === "openrouter" ? null : equivalentMicros / 1e6,
-        confirmedChargeUsd:
-          chargeUsd === null || chargeIncomplete
-            ? null
-            : Number(chargeUsd.toPrecision(15)),
-      }),
+      }) => {
+        const confirmedSubtotalUsd =
+          chargeUsd === null ? null : Number(chargeUsd.toPrecision(15));
+        return {
+          ...summary,
+          estimatedUsd: estimatedMicros / 1e6,
+          equivalentUsd:
+            summary.provider === "openrouter" ? null : equivalentMicros / 1e6,
+          ...(summary.provider !== "openrouter" &&
+            chargeIncomplete &&
+            confirmedSubtotalUsd !== null && { confirmedSubtotalUsd }),
+          confirmedChargeUsd: chargeIncomplete ? null : confirmedSubtotalUsd,
+        };
+      },
     ),
   };
 }

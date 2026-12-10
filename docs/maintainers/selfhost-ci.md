@@ -36,7 +36,7 @@ Approve a per-run cap for each series in tracking settings. Verify the first sch
 
 ## Retired web conversation providers
 
-OpenSEO no longer starts Bright Data, Apify or SerpApi conversations or retrieves receipts from those providers. The app, MCP and private exports can still read stored answers, explanations, sources and costs. Regular checks use DataForSEO. An existing recurring web cap applies until the project clears the legacy setting with `save_ai_visibility_tracker` and `followupsEnabled: false`.
+OpenSEO no longer starts Bright Data, Apify or SerpApi conversations or retrieves receipts from those providers. The app, MCP and private exports can still read stored answers, explanations, sources and costs. When a provider has both confirmed and unconfirmed charges in a run, the confirmed subtotal is shown separately and the total stays unconfirmed. Regular checks use DataForSEO. An existing recurring web cap applies until the project clears the legacy setting with `save_ai_visibility_tracker` and `followupsEnabled: false`.
 
 Before upgrading an installation that still has receipt readers, inventory active runs and operations for these three methodologies. Count unfinished rows with and without receipts. Give each accepted operation a result, a terminal outcome or an outstanding reconciliation record with an owner. Keep credentials and receipt values out of the report. Remove provider credentials from deployment configuration once reconciliation is closed and you have verified that no other service uses them.
 

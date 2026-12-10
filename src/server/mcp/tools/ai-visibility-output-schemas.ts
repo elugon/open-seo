@@ -67,6 +67,7 @@ export const aiRunOutput = z.looseObject({
         confirmedUnits: money,
         unknownOperations: count,
         equivalentUsd: money.nullable(),
+        confirmedSubtotalUsd: money.nullable().optional(),
         confirmedChargeUsd: money.nullable(),
       }),
     )

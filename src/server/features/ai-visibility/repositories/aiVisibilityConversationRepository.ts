@@ -343,12 +343,15 @@ async function saveFollowup(
   ]);
 }
 
-async function expireRun(runId: string) {
+async function expireFollowups(scope: "run" | "legacy", id: string) {
   await runBatch((tx) => {
+    const pending = eq(aiFollowups.status, "pending");
     const ids = tx
       .select({ id: aiObservations.id })
       .from(aiObservations)
-      .where(eq(aiObservations.runId, runId));
+      .where(
+        eq(scope === "run" ? aiObservations.runId : aiObservations.id, id),
+      );
     const unresolved = exists(
       tx
         .select({ step: aiFollowupOperations.step })
@@ -360,33 +363,39 @@ async function expireRun(runId: string) {
           ),
         ),
     );
+    const closeFollowups = tx
+      .update(aiFollowups)
+      .set({
+        status: sql`case when ${unresolved} then 'reconciliation_required' else 'unavailable' end`,
+        error: sql`case when ${unresolved} then 'The provider did not confirm delivery. Usage is unknown.' else 'The conversation ended before the explanation was collected.' end`,
+      })
+      .where(and(inArray(aiFollowups.observationId, ids), pending));
+    const pendingIds = tx
+      .select({ id: aiFollowups.observationId })
+      .from(aiFollowups)
+      .where(and(inArray(aiFollowups.observationId, ids), pending));
+    const clearIds = scope === "run" ? ids : pendingIds;
+    const clearContinuations = tx
+      .update(aiFollowupOperations)
+      .set({ continuationToken: null, contextJson: null })
+      .where(inArray(aiFollowupOperations.observationId, clearIds));
+
+    // The scoped selection requires a pending follow-up, so clear its private
+    // continuation before changing its status in the same transaction.
+    if (scope === "legacy") return [clearContinuations, closeFollowups];
     return [
       tx
         .update(aiObservations)
         .set({ status: "failed", error: "UPSTREAM_UNAVAILABLE" })
         .where(
           and(
-            eq(aiObservations.runId, runId),
+            eq(aiObservations.runId, id),
             inArray(aiObservations.engine, ["gemini_api", "openai_api"]),
             eq(aiObservations.status, "pending"),
           ),
         ),
-      tx
-        .update(aiFollowups)
-        .set({
-          status: sql`case when ${unresolved} then 'reconciliation_required' else 'unavailable' end`,
-          error: sql`case when ${unresolved} then 'The provider did not confirm delivery. Usage is unknown.' else 'The conversation ended before the explanation was collected.' end`,
-        })
-        .where(
-          and(
-            inArray(aiFollowups.observationId, ids),
-            eq(aiFollowups.status, "pending"),
-          ),
-        ),
-      tx
-        .update(aiFollowupOperations)
-        .set({ continuationToken: null, contextJson: null })
-        .where(inArray(aiFollowupOperations.observationId, ids)),
+      closeFollowups,
+      clearContinuations,
     ];
   });
 }
@@ -403,5 +412,7 @@ export const AiVisibilityConversationRepository = {
   updateOperation,
   confirmOperationCharge,
   saveFollowup,
-  expireRun,
+  expireRun: (runId: string) => expireFollowups("run", runId),
+  expireLegacyFollowup: (observationId: string) =>
+    expireFollowups("legacy", observationId),
 };

@@ -13,9 +13,11 @@ async function collectOne(
   const observation = await repo.getObservation(id);
   if (!observation || observation.runId !== runId) return false;
   const { engine } = observation;
-  // Older workflow steps can still contain legacy observation IDs. The expiry
-  // step closes those follow-ups without discarding evidence or recorded usage.
-  if (!aiEngineIsDiagnosticApi(engine)) return false;
+  // An older workflow may still contain legacy observation IDs.
+  if (!aiEngineIsDiagnosticApi(engine)) {
+    await conversations.expireLegacyFollowup(id);
+    return false;
+  }
 
   const [run, followup, first] = await Promise.all([
     repo.getRunInternal(runId),

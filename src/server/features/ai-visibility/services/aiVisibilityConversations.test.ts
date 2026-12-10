@@ -3,10 +3,7 @@ import { randomUUID } from "node:crypto";
 import { AiVisibilityConversationRepository as conversations } from "../repositories/aiVisibilityConversationRepository";
 import { AiVisibilityRepository as repo } from "../repositories/AiVisibilityRepository";
 import { normalizeAiAnswer } from "../providers/dataforseoEvidence";
-import {
-  collectAiConversationBatch,
-  expireAiConversations,
-} from "./aiVisibilityConversations";
+import { collectAiConversationBatch } from "./aiVisibilityConversations";
 import { getRunConversationCosts } from "./aiVisibilityConversationReads";
 import { startRun } from "./aiVisibilityRuns";
 import { loadAiAnswer } from "./aiVisibilityResults";
@@ -191,7 +188,7 @@ it("leaves the schedule untouched when the queued price exceeds the retired cap"
   expect(workflow.create).not.toHaveBeenCalled();
 });
 
-it("closes retired work without contacting a provider or losing recorded evidence and charges", async () => {
+it("closes retired work during collection without contacting a provider or losing recorded evidence and charges", async () => {
   const {
     run,
     rows: [brightdata, apify, serpapi],
@@ -240,8 +237,6 @@ it("closes retired work without contacting a provider or losing recorded evidenc
   } finally {
     fetchProvider.mockRestore();
   }
-  await expireAiConversations(run.id);
-
   expect(
     await loadAiAnswer({ projectId, observationId: apify.id }),
   ).toMatchObject({
