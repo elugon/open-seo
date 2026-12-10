@@ -74,6 +74,7 @@ const groundedEndpoint = {
   ...endpoint,
   native_tools: { "openrouter:web_search": { type: "google_search" } },
 };
+const groundedCatalog = { data: { endpoints: [groundedEndpoint] } };
 const redirect = {
   status: 307,
   headers: { Location: "https://example.com/redirect" },
@@ -203,7 +204,7 @@ describe("Gemini API conversation", () => {
     },
   );
 
-  it("distinguishes an ambiguous purchase from a missing replay before dispatch", async () => {
+  it("distinguishes an ambiguous purchase from local request rejection", async () => {
     const fetch = vi.fn().mockRejectedValue(new Error("network timeout"));
     vi.stubGlobal("fetch", fetch);
     await expect(
@@ -212,6 +213,12 @@ describe("Gemini API conversation", () => {
         price: rates,
         prompt: followup,
         context: "{}",
+      }),
+    ).rejects.toMatchObject({ kind: "rejected" });
+    await expect(
+      startGeminiApiConversation({
+        ...request,
+        price: { ...rates, searchAllowanceUsd: 0 },
       }),
     ).rejects.toMatchObject({ kind: "rejected" });
     expect(fetch).not.toHaveBeenCalled();
@@ -322,9 +329,7 @@ describe("Gemini API conversation", () => {
         .mockResolvedValueOnce(
           Response.json({ data: { endpoints: [endpoint] } }),
         )
-        .mockResolvedValueOnce(
-          Response.json({ data: { endpoints: [groundedEndpoint] } }),
-        ),
+        .mockImplementation(async () => Response.json(groundedCatalog)),
     );
     expect(await getGeminiApiPricing(access)).toBeNull();
     expect(await getGeminiApiPricing(access)).toMatchObject({
@@ -335,14 +340,19 @@ describe("Gemini API conversation", () => {
       secondTurnMaxUsd: 0.02304,
       pairMaxUsd: 0.081936,
     });
+    expect(
+      await getGeminiApiPricing(access, { nativeSearch: false }),
+    ).toMatchObject({
+      searchAllowanceUsd: 0,
+      firstTurnMaxUsd: 0.016896,
+      pairMaxUsd: 0.039936,
+    });
   });
 
   it("returns no quote when the OpenRouter catalog redirects", async () => {
     const fetch = vi
       .fn()
-      .mockResolvedValueOnce(
-        Response.json({ data: { endpoints: [groundedEndpoint] } }, redirect),
-      );
+      .mockResolvedValueOnce(Response.json(groundedCatalog, redirect));
     vi.stubGlobal("fetch", fetch);
 
     expect(await getGeminiApiPricing(access)).toBeNull();
@@ -376,3 +386,33 @@ describe("Gemini API conversation", () => {
     );
   });
 });
+
+it.each([false, true])(
+  "turns off search and rejects replay after unexpected lookup (%s)",
+  async (searched) => {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(
+      Response.json({
+        model,
+        provider,
+        status: "completed",
+        output: searched ? [original, search] : [original],
+      }),
+    );
+    vi.stubGlobal("fetch", fetch);
+    const reply = await startGeminiApiConversation({
+      ...request,
+      nativeSearch: false,
+      price: { ...rates, searchAllowanceUsd: 0 },
+    });
+
+    expect(Boolean(reply.continuationContext)).toBe(!searched);
+    const body = fetch.mock.calls[0]?.[1]?.body;
+    if (typeof body !== "string") throw new Error("Missing request body");
+    expect(JSON.parse(body)).toMatchObject({
+      tools: [],
+      tool_choice: "none",
+      provider: { max_price: { request: "0" } },
+      plugins: [{ id: "web", enabled: false }],
+    });
+  },
+);

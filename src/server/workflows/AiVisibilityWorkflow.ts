@@ -31,15 +31,21 @@ import { runAiResearchSetup } from "@/server/features/ai-visibility/services/aiR
 import type { BillingCustomerContext } from "@/server/billing/subscription";
 import { AI_TRACKING_HOLD_TTL_MS } from "@/server/lib/dataforseo";
 import { describeError } from "@/server/lib/errors";
+import {
+  runGeminiDiagnostic,
+  type GeminiDiagnosticPayload,
+} from "@/server/features/ai-visibility/services/aiVisibilityGeminiDiagnosticWorkflow";
 
 // One binding serves answer collection runs and the one-time research setup,
 // so setup needs no new workflow infrastructure.
-type AiVisibilityPayload = (
-  | { runId: string }
-  | { setupProjectId: string; runSeededTracking?: boolean }
-) & {
-  customer: BillingCustomerContext;
-};
+type AiVisibilityPayload =
+  | { geminiDiagnostic: GeminiDiagnosticPayload }
+  | ((
+      | { runId: string }
+      | { setupProjectId: string; runSeededTracking?: boolean }
+    ) & {
+      customer: BillingCustomerContext;
+    });
 
 // Metered and paid steps run once: a retry could post (and bill) twice.
 const SINGLE_ATTEMPT = {
@@ -122,6 +128,8 @@ export class AiVisibilityWorkflow extends WorkflowEntrypoint<
   ) {
     const step = yieldingStep(engineStep);
     const { payload } = event;
+    if ("geminiDiagnostic" in payload)
+      return runGeminiDiagnostic(payload.geminiDiagnostic, step);
     if ("setupProjectId" in payload)
       // No retries: each attempt is a paid model call. The user can retry.
       return pgStep(

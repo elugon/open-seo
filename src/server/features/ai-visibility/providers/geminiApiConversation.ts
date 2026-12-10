@@ -30,7 +30,7 @@ const pricingSnapshot = z.object({
   promptUsdPerToken: z.number().positive(),
   completionUsdPerToken: z.number().positive(),
   searchUsdPerRequest: z.number().positive(),
-  searchAllowanceUsd: z.number().positive(),
+  searchAllowanceUsd: z.number().nonnegative(),
   firstTurnMaxUsd: z.number().positive(),
   secondTurnMaxUsd: z.number().positive(),
   pairMaxUsd: z.number().positive(),
@@ -161,6 +161,7 @@ async function fetchJson(
 
 export async function getGeminiApiPricing(
   access: OpenRouterAccess,
+  options?: { nativeSearch: false },
 ): Promise<GeminiApiPricing | null> {
   if (!isGeminiApiAccess(access)) return null;
   try {
@@ -177,9 +178,10 @@ export async function getGeminiApiPricing(
     if (!endpoint.success) return null;
     const { pricing } = endpoint.data;
     const completionUsd = pricing.completion * MAX_OUTPUT_TOKENS;
-    const searchAllowanceUsd = roundUpUsd(
-      ESTIMATED_SEARCH_QUERIES * pricing.web_search,
-    );
+    const searchAllowanceUsd =
+      options?.nativeSearch === false
+        ? 0
+        : roundUpUsd(ESTIMATED_SEARCH_QUERIES * pricing.web_search);
     // UTF-8 bytes overestimate text tokens for the stored replay. Leave room
     // for tool markup, search evidence, and the final diagnostic question.
     const firstTurnMaxUsd = roundUpUsd(
@@ -228,6 +230,7 @@ function requestFields(price: GeminiApiPricing | undefined) {
       max_price: {
         prompt: pricePerMillion(approvedPrice.promptUsdPerToken),
         completion: pricePerMillion(approvedPrice.completionUsdPerToken),
+        ...(approvedPrice.searchAllowanceUsd === 0 ? { request: "0" } : {}),
       },
     },
     plugins: [{ id: "web", enabled: false }],
@@ -273,43 +276,69 @@ async function generate(access: OpenRouterAccess, request: object) {
   };
 }
 
+function usedSearch({
+  reply,
+  output,
+  pipeline,
+}: Awaited<ReturnType<typeof generate>>) {
+  return (
+    pipeline.pluginSearch ||
+    pipeline.serverTools ||
+    (reply.searchRequests ?? 0) > 0 ||
+    output.some((item) => searchOutputSchema.safeParse(item).success)
+  );
+}
+
 export async function startGeminiApiConversation(input: {
   access: OpenRouterAccess;
   prompt: string;
   language: string;
   country: string;
   price?: GeminiApiPricing;
+  nativeSearch?: false;
 }) {
+  const nativeSearch = input.nativeSearch !== false;
   if (
     !input.prompt.trim() ||
     input.prompt.length > MAX_PROMPT_CHARS ||
     input.language !== "es" ||
-    input.country.toLowerCase() !== "es"
+    input.country.toLowerCase() !== "es" ||
+    !input.price ||
+    input.price.searchAllowanceUsd > 0 !== nativeSearch
   ) {
     throw new ConversationProviderError("rejected");
   }
-  const instructions =
-    "Responde en español para alguien en España. Utiliza la búsqueda web cuando haga falta y cita las fuentes que uses.";
-  const { reply, output, completed, hasAssistantText, pipeline } =
-    await generate(input.access, {
-      ...requestFields(input.price),
-      instructions,
-      input: [{ role: "user", content: input.prompt }],
-      tools: [
-        {
-          type: "openrouter:web_search",
-          parameters: {
-            engine: "native",
-            user_location: { type: "approximate", country: "ES" },
-          },
-        },
-      ],
-      max_tool_calls: 1,
-      include: [
-        "reasoning.encrypted_content",
-        "web_search_call.action.sources",
-      ],
-    });
+  const instructions = nativeSearch
+    ? "Responde en español para alguien en España. Utiliza la búsqueda web cuando haga falta y cita las fuentes que uses."
+    : "Responde en español para alguien en España. No busques en la web. Indica qué información no puedes verificar.";
+  const response = await generate(input.access, {
+    ...requestFields(input.price),
+    instructions,
+    input: [{ role: "user", content: input.prompt }],
+    ...(nativeSearch
+      ? {
+          tools: [
+            {
+              type: "openrouter:web_search",
+              parameters: {
+                engine: "native",
+                user_location: { type: "approximate", country: "ES" },
+              },
+            },
+          ],
+          max_tool_calls: 1,
+          include: [
+            "reasoning.encrypted_content",
+            "web_search_call.action.sources",
+          ],
+        }
+      : {
+          tools: [],
+          tool_choice: "none",
+          include: ["reasoning.encrypted_content"],
+        }),
+  });
+  const { reply, output, completed, hasAssistantText, pipeline } = response;
   const context = replaySchema.safeParse({
     prompt: input.prompt,
     instructions,
@@ -320,8 +349,9 @@ export async function startGeminiApiConversation(input: {
     completed &&
     hasAssistantText &&
     !pipeline.compressed &&
-    !pipeline.pluginSearch &&
-    !pipeline.sdkSearch &&
+    (nativeSearch
+      ? !pipeline.pluginSearch && !pipeline.sdkSearch
+      : !usedSearch(response)) &&
     reply.answer.answerMarkdown &&
     isExpectedGeminiApiIdentity(reply) &&
     replay &&
@@ -351,7 +381,7 @@ export async function continueGeminiApiConversation(input: {
   } catch {
     throw new ConversationProviderError("rejected");
   }
-  const { reply, completed, output, pipeline } = await generate(input.access, {
+  const response = await generate(input.access, {
     ...requestFields(input.price),
     instructions: `${context.instructions} Esta vez responde sobre tu respuesta anterior y usa solo la evidencia ya disponible. Distingue las fuentes consultadas de las sugeridas. Indica cómo comprobar cada mejora.`,
     input: [
@@ -362,12 +392,9 @@ export async function continueGeminiApiConversation(input: {
     tools: [],
     tool_choice: "none",
   });
-  const searched =
-    pipeline.pluginSearch ||
-    pipeline.serverTools ||
-    (reply.searchRequests ?? 0) > 0 ||
-    output.some((item) => searchOutputSchema.safeParse(item).success);
-  return completed && !searched && !pipeline.compressed
-    ? reply
-    : { ...reply, answer: normalizeAiAnswer(null, []) };
+  return response.completed &&
+    !usedSearch(response) &&
+    !response.pipeline.compressed
+    ? response.reply
+    : { ...response.reply, answer: normalizeAiAnswer(null, []) };
 }
