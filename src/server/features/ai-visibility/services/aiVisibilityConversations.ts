@@ -1,22 +1,18 @@
+import { aiEngineIsDiagnosticApi } from "@/shared/ai-visibility";
 import { chunk } from "remeda";
 import type { AiBrand, AiFollowupStatus } from "@/shared/ai-visibility";
 import { getOptionalEnvValue } from "@/server/lib/runtime-env";
 import { getIsoCountryCode } from "@/shared/keyword-locations";
 import { usdMicros } from "@/shared/ai-visibility";
-import {
-  AiVisibilityRepository as repo,
-  type RunRow,
-} from "../repositories/AiVisibilityRepository";
+import { AiVisibilityRepository as repo } from "../repositories/AiVisibilityRepository";
 import { AiVisibilityConversationRepository as conversations } from "../repositories/aiVisibilityConversationRepository";
 import {
   ConversationProviderError,
-  dispatchConversation,
   pollConversation,
   type ConversationReply,
   type ConversationRequest,
 } from "../providers/conversationProviders";
 import {
-  followupMarket,
   followupProviders,
   supportsFollowup,
 } from "./aiVisibilityFollowupConfig";
@@ -36,18 +32,16 @@ async function collectOperation(
   id: string,
   step: number,
   request: ConversationRequest,
-  receipt: string | null | undefined,
+  receipt: string,
 ) {
   try {
     return {
-      reply: receipt
-        ? await pollConversation(request, receipt)
-        : await dispatchConversation(request),
+      reply: await pollConversation(request, receipt),
     };
   } catch (error) {
     const kind =
       error instanceof ConversationProviderError ? error.kind : "ambiguous";
-    if (receipt && kind === "ambiguous") return { retry: true };
+    if (kind === "ambiguous") return { retry: true };
     const rejected = kind === "rejected";
     if (rejected)
       await conversations.updateOperation(id, step, {
@@ -145,16 +139,6 @@ async function saveConversationReply(
   return false;
 }
 
-/** Revocation stops paid dispatches while known receipts remain readable. */
-async function mayDispatch(run: RunRow, receipt: string | null | undefined) {
-  if (receipt) return true;
-  const [market, tracker] = await Promise.all([
-    followupMarket(run),
-    repo.getTracker(run.projectId),
-  ]);
-  return !!market && !!tracker?.followupsEnabled;
-}
-
 /** One bounded step. A stored receipt may be polled; a paid dispatch is claimed once. */
 async function collectOne(
   runId: string,
@@ -175,65 +159,39 @@ async function collectOne(
     return false;
   const run = await repo.getRunInternal(runId);
   if (!run || run.status !== "running") return false;
-  if (observation.engine === "gemini_api")
-    return collectGeminiApiPair(
+  if (aiEngineIsDiagnosticApi(observation.engine))
+    return collectGeminiApiPair({
       run,
       followup,
-      observation.prompt,
-      brands,
+      prompt: observation.prompt,
+      competitors: brands,
       first,
-    );
+      engine: observation.engine,
+    });
   if (!supportsFollowup(observation.engine)) return false;
   const split = observation.engine === "google_ai_mode";
   const step = split && first?.finalizedAt && first.continuationToken ? 2 : 1;
   const prior = step === 1 ? first : await conversations.getOperation(id, step);
+  if (
+    prior &&
+    !prior.receipt &&
+    !prior.finalizedAt &&
+    Date.now() - Date.parse(prior.startedAt) < 120_000
+  )
+    return true;
   const offer = followupProviders[observation.engine];
-  const [admitted, key] = await Promise.all([
-    mayDispatch(run, prior?.receipt),
-    getOptionalEnvValue(offer.key),
-  ]);
-  if (!key || !admitted) {
+  const receipt = prior?.receipt;
+  const key =
+    receipt && !prior.finalizedAt ? await getOptionalEnvValue(offer.key) : null;
+  if (!key || !receipt) {
     await endFollowup(
       id,
       prior && !prior.finalizedAt ? "reconciliation_required" : "unavailable",
-      "Conversation collection is no longer enabled or the provider is unavailable.",
+      "New web conversations are retired. An existing receipt may still need reconciliation.",
     );
     return false;
   }
   const country = getIsoCountryCode(run.locationCode).toUpperCase();
-  if (
-    step === 2 &&
-    !prior &&
-    first?.finalizedAt &&
-    Date.now() - Date.parse(first.finalizedAt) > 5 * 60_000
-  ) {
-    await endFollowup(
-      id,
-      "unavailable",
-      "The continuation token expired before a second request could be sent.",
-    );
-    return false;
-  }
-  if (prior?.finalizedAt) {
-    await endFollowup(
-      id,
-      "unavailable",
-      "The provider did not return a continuation.",
-    );
-    return false;
-  }
-  if (prior && !prior.receipt) {
-    // A previous invocation may have dispatched before losing its response.
-    // Wait until it can no longer be running before surfacing reconciliation.
-    if (Date.now() - Date.parse(prior.startedAt) < 120_000) return true;
-    await endFollowup(
-      id,
-      "reconciliation_required",
-      "The provider may have accepted the request. Usage is unknown.",
-    );
-    return false;
-  }
-  if (!prior && !(await conversations.claimOperation(id, step))) return true;
   const request = {
     engine: observation.engine,
     key,
@@ -246,12 +204,7 @@ async function collectOne(
       ? { continuationToken: first.continuationToken }
       : {}),
   };
-  const { reply, retry } = await collectOperation(
-    id,
-    step,
-    request,
-    prior?.receipt,
-  );
+  const { reply, retry } = await collectOperation(id, step, request, receipt);
   if (!reply) return retry ?? false;
   if (reply.receipt)
     await conversations.updateOperation(id, step, { receipt: reply.receipt });

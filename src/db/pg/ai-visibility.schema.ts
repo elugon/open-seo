@@ -31,6 +31,8 @@ export const aiTrackers = pgTable(
     followupsMaxCostMicros: integer("followups_max_cost_micros"),
     geminiApiEnabled: boolean("gemini_api_enabled").notNull().default(false),
     geminiApiMaxCostMicros: integer("gemini_api_max_cost_micros"),
+    openaiApiEnabled: boolean("openai_api_enabled").notNull().default(false),
+    openaiApiMaxCostMicros: integer("openai_api_max_cost_micros"),
     scheduleInterval: text("schedule_interval", {
       enum: ["daily", "weekly", "monthly"],
     })
@@ -114,6 +116,7 @@ export const aiObservations = pgTable(
         "chatgpt",
         "gemini",
         "gemini_api",
+        "openai_api",
         "google_ai_overview",
         "google_ai_mode",
         "claude",
@@ -131,6 +134,12 @@ export const aiObservations = pgTable(
     collectedAt: text("collected_at"),
     // Null on a completed row means the engine gave no answer.
     answerMarkdown: text("answer_markdown"),
+    searchResultsStatus: text("search_results_status", {
+      enum: ["absent", "provided"],
+    }),
+    fanOutQueriesStatus: text("fan_out_queries_status", {
+      enum: ["absent", "provided"],
+    }),
     error: text("error"),
   },
   (t) => [
@@ -157,6 +166,29 @@ export const aiSources = pgTable(
     position: integer("position").notNull(),
   },
   (t) => [index("ai_sources_observation_idx").on(t.observationId)],
+);
+
+// Search evidence is independent from the pages cited in the final answer.
+export const aiWebEvidence = pgTable(
+  "ai_web_evidence",
+  {
+    observationId: text("observation_id")
+      .notNull()
+      .references(() => aiObservations.id, { onDelete: "cascade" }),
+    kind: text("kind", {
+      enum: ["search_results", "fan_out_queries"],
+    }).notNull(),
+    position: integer("position").notNull(),
+    value: text("value").notNull(),
+    title: text("title"),
+  },
+  (t) => [
+    uniqueIndex("ai_web_evidence_position_idx").on(
+      t.observationId,
+      t.kind,
+      t.position,
+    ),
+  ],
 );
 
 // Each brand's result in one answer. Name and domain are copied from the
@@ -195,6 +227,7 @@ export const aiFollowups = pgTable("ai_followups", {
   brandDomain: text("brand_domain").notNull(),
   priceMicros: integer("price_micros").notNull(),
   geminiApiPricingJson: text("gemini_api_pricing_json"),
+  openaiApiPricingJson: text("openai_api_pricing_json"),
   originalModel: text("original_model"),
   originalProvider: text("original_model_provider"),
   followupModel: text("followup_model"),
@@ -249,6 +282,9 @@ export const aiFollowupOperations = pgTable(
     finalizedAt: text("finalized_at"),
     units: integer("units"),
     chargeMicros: integer("charge_micros"),
+    chargeUsdExact: text("charge_usd_exact"),
+    nativeSearchUsed: boolean("native_search_used"),
+    observedSearchCountry: text("observed_search_country"),
   },
   (t) => [
     uniqueIndex("ai_followup_operations_slot_idx").on(t.observationId, t.step),

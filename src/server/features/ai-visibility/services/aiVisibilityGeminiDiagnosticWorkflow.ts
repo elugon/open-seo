@@ -18,21 +18,31 @@ export type GeminiDiagnosticPayload = {
   languageCode: string;
   price: GeminiApiPricing;
   maxCostUsd: number;
+  engine?: "gemini_api" | "openai_api";
+  projectPrice?: GeminiApiPricing;
 };
 
-type GeminiReply = Awaited<ReturnType<typeof startGeminiApiConversation>>;
+type GeminiReply = Awaited<ReturnType<typeof continueGeminiApiConversation>> & {
+  nativeSearchUsed?: boolean;
+  continuationContext?: string;
+};
 type GeminiAccess = NonNullable<
   Awaited<ReturnType<typeof getGeminiApiAccess>>["access"]
 >;
 type IdentityAndCost = Pick<GeminiReply, "model" | "provider" | "costUsd">;
+type TurnEvidence = IdentityAndCost & {
+  sources?: GeminiReply["answer"]["citations"];
+  nativeSearchUsed?: boolean;
+};
 type DiagnosticCase = {
   kind: "synthetic" | "project";
   status: "verified" | "unverified" | "failed" | "skipped";
   reason: string | null;
   prompt: string;
   followupPrompt: string;
-  first: (IdentityAndCost & { text: string | null }) | null;
-  second: IdentityAndCost | null;
+  first: (TurnEvidence & { text: string | null }) | null;
+  second: TurnEvidence | null;
+  nativeSearchRequired?: boolean;
   explanation: string | null;
   canaryMatched: boolean | null;
 };
@@ -50,11 +60,20 @@ const UNKNOWN_CHARGE =
 const BUDGET_EXHAUSTED =
   "The remaining authorized budget cannot cover the next turn.";
 
-function identityAndCost(reply: GeminiReply): IdentityAndCost {
+function turnEvidence(
+  reply: GeminiReply,
+  includeEvidence: boolean,
+): TurnEvidence {
   return {
     model: reply.model,
     provider: reply.provider,
     costUsd: reply.costUsd,
+    ...(includeEvidence
+      ? {
+          sources: reply.answer.citations,
+          nativeSearchUsed: reply.nativeSearchUsed ?? false,
+        }
+      : {}),
   };
 }
 
@@ -84,6 +103,7 @@ export async function runGeminiDiagnostic(
     },
     {
       kind: "project",
+      ...(input.engine ? { nativeSearchRequired: true } : {}),
       prompt: input.projectPrompt,
       followupPrompt: input.projectFollowup,
       status: "skipped",
@@ -99,9 +119,15 @@ export async function runGeminiDiagnostic(
   let costComplete = true;
   let halt: string | null = null;
   const price = readGeminiApiPricingSnapshot(input.price);
+  const projectPrice = input.engine
+    ? readGeminiApiPricingSnapshot(input.projectPrice)
+    : price;
   const capMicros = Math.floor(input.maxCostUsd * 1_000_000);
-  const estimatedMicros = cases.length * usdMicros(input.price.pairMaxUsd);
+  const estimatedMicros =
+    usdMicros(price?.pairMaxUsd ?? 0) +
+    usdMicros(projectPrice?.pairMaxUsd ?? 0);
   const result = () => ({
+    ...(input.engine ? { mode: "native_search" as const } : {}),
     estimatedCostUsd: estimatedMicros / 1_000_000,
     confirmedCostUsd: Number(confirmedCostUsd.toFixed(12)),
     costComplete,
@@ -109,6 +135,8 @@ export async function runGeminiDiagnostic(
   });
   if (
     !price ||
+    !projectPrice ||
+    !!input.engine !== projectPrice.searchAllowanceUsd > 0 ||
     price.searchAllowanceUsd !== 0 ||
     !Number.isSafeInteger(capMicros) ||
     estimatedMicros > capMicros
@@ -120,6 +148,7 @@ export async function runGeminiDiagnostic(
     item: DiagnosticCase,
     turn: "first" | "second",
     reservationUsd: number,
+    allowsSearch: boolean,
     send: (access: GeminiAccess) => Promise<GeminiReply>,
   ) {
     const reservationMicros = usdMicros(reservationUsd);
@@ -130,7 +159,7 @@ export async function runGeminiDiagnostic(
     }
     const outcome = await pgStep(
       step,
-      `gemini-diagnostic-${item.kind}-${turn}`,
+      `${input.engine === "openai_api" ? "openai" : "gemini"}-diagnostic-${item.kind}-${turn}`,
       SINGLE_ATTEMPT,
       async () => {
         const { access, reason } = await getGeminiApiAccess(input);
@@ -173,59 +202,86 @@ export async function runGeminiDiagnostic(
       if (reply.costUsd > reservationUsd)
         halt = "OpenRouter exceeded the reserved cost for this turn.";
     }
-    if ((reply.searchRequests ?? 0) > 0)
+    if (
+      !allowsSearch &&
+      ((reply.searchRequests ?? 0) > 0 || reply.nativeSearchUsed)
+    )
       halt = "OpenRouter reported unexpected search usage.";
     return reply;
   }
 
   for (const item of cases) {
+    const nativeSearch = item.nativeSearchRequired === true;
+    const casePrice = item.kind === "project" ? projectPrice : price;
     const first = await sendTurn(
       item,
       "first",
-      price.firstTurnMaxUsd,
+      casePrice.firstTurnMaxUsd,
+      nativeSearch,
       (access) =>
         startGeminiApiConversation({
           access,
           prompt: item.prompt,
           country: "ES",
           language: input.languageCode,
-          price,
-          nativeSearch: false,
+          price: casePrice,
+          ...(input.engine ? { engine: input.engine } : {}),
+          ...(nativeSearch
+            ? { requireNativeSearch: true }
+            : { nativeSearch: false }),
         }),
     );
     if (!first) continue;
     const initialText = first.answer.answerMarkdown;
-    item.first = { ...identityAndCost(first), text: initialText };
+    item.first = { ...turnEvidence(first, !!input.engine), text: initialText };
     item.status = "unverified";
     const context = first.continuationContext;
-    if (!isExpectedGeminiApiIdentity(first) || !initialText || !context) {
+    if (
+      !isExpectedGeminiApiIdentity(first, input.engine) ||
+      !initialText ||
+      !context
+    ) {
       item.reason =
         halt ??
         "OpenRouter did not confirm the requested model, provider or replayable answer.";
       continue;
     }
+    if (
+      nativeSearch &&
+      (!first.nativeSearchUsed || !first.answer.citations.length)
+    ) {
+      item.reason =
+        halt ?? "OpenRouter did not confirm native search with citations.";
+      continue;
+    }
     const second = await sendTurn(
       item,
       "second",
-      price.secondTurnMaxUsd,
+      casePrice.secondTurnMaxUsd,
+      false,
       (access) =>
         continueGeminiApiConversation({
           access,
           prompt: item.followupPrompt,
           context,
-          price,
+          price: casePrice,
+          ...(input.engine ? { engine: input.engine } : {}),
         }),
     );
     if (!second) continue;
-    item.second = identityAndCost(second);
+    item.second = turnEvidence(second, false);
     const explanation = second.answer.answerMarkdown;
-    if (!isExpectedGeminiApiIdentity(second) || !explanation) {
+    if (
+      !isExpectedGeminiApiIdentity(second, input.engine) ||
+      !explanation ||
+      second.nativeSearchUsed ||
+      (second.searchRequests ?? 0) > 0
+    ) {
       item.reason =
         halt ??
         "OpenRouter did not confirm a verified explanation from the same model and provider.";
       continue;
     }
-    item.explanation = explanation;
     if (item.kind === "synthetic") {
       item.canaryMatched = syntheticCanaryMatched(initialText, explanation);
       if (!item.canaryMatched) {
@@ -235,6 +291,8 @@ export async function runGeminiDiagnostic(
         continue;
       }
     }
+    item.second = turnEvidence(second, !!input.engine);
+    item.explanation = explanation;
     item.status = "verified";
     item.reason = halt;
   }

@@ -1,3 +1,4 @@
+import { aiEngineIsDiagnosticApi } from "@/shared/ai-visibility";
 import { groupByProp } from "remeda";
 import type {
   AiFollowup,
@@ -22,8 +23,10 @@ function publicFollowupStatus(
 }
 
 export async function getConversationDetails(ids: string[]) {
-  const { followups, sources } = await conversations.getDetails(ids);
+  const { followups, sources, operations } =
+    await conversations.getDetails(ids);
   const byObservation = groupByProp(sources, "observationId");
+  const operationRows = groupByProp(operations ?? [], "observationId");
   const result = new Map<string, AiFollowup>();
   for (const row of followups) {
     if (!row.methodology) continue;
@@ -51,6 +54,26 @@ export async function getConversationDetails(ids: string[]) {
           followupProvider: row.followupProvider,
         },
       }),
+      ...(row.methodology === "openrouter" && {
+        turns: (operationRows[row.observationId] ?? []).flatMap((op) =>
+          op.step === 1 || op.step === 2
+            ? [
+                {
+                  step: op.step,
+                  chargeUsd: operationCharge(op),
+                  nativeSearchUsed: op.nativeSearchUsed,
+                  observedSearchCountry: op.observedSearchCountry,
+                  status:
+                    operationCharge(op) !== null
+                      ? ("confirmed" as const)
+                      : op.finalizedAt
+                        ? ("unknown" as const)
+                        : ("pending" as const),
+                },
+              ]
+            : [],
+        ),
+      }),
       sources: (publish ? (byObservation[row.observationId] ?? []) : []).map(
         ({ url, domain, title, position }) => ({
           url,
@@ -64,13 +87,55 @@ export async function getConversationDetails(ids: string[]) {
   return result;
 }
 
+function operationCharge(operation: {
+  chargeUsdExact?: string | null;
+  chargeMicros: number | null;
+}): number | null {
+  if (operation.chargeUsdExact != null) return Number(operation.chargeUsdExact);
+  return operation.chargeMicros == null ? null : operation.chargeMicros / 1e6;
+}
+
+function totals(
+  operations: {
+    units: number | null;
+    chargeMicros: number | null;
+    chargeUsdExact?: string | null;
+  }[],
+  pendingDispatches: number,
+) {
+  let confirmedUnits = 0;
+  let unknownOperations = pendingDispatches;
+  let confirmedSubtotalUsd = 0;
+  for (const operation of operations) {
+    confirmedUnits += operation.units ?? 0;
+    const charge = operationCharge(operation);
+    if (charge === null && operation.units !== 0) unknownOperations++;
+    else confirmedSubtotalUsd += charge ?? 0;
+  }
+  confirmedSubtotalUsd = Number(confirmedSubtotalUsd.toPrecision(15));
+  return {
+    confirmedUnits,
+    unknownOperations,
+    confirmedSubtotalUsd,
+    confirmedChargeUsd: unknownOperations ? null : confirmedSubtotalUsd,
+  };
+}
+
+function blankProgress() {
+  return {
+    expected: 0,
+    completed: 0,
+    failed: 0,
+    pending: 0,
+    verifiedExplanations: 0,
+  };
+}
+
 export async function getRunConversationCosts(runId: string) {
   const captures = await conversations.listForRun(runId);
   if (!captures.length) return null;
-  const byObservation = groupByProp(
-    await conversations.listOperations(runId),
-    "observationId",
-  );
+  const operationRows = await conversations.listOperations(runId);
+  const byObservation = groupByProp(operationRows, "observationId");
   const usage = new Map<
     string,
     Omit<
@@ -79,7 +144,7 @@ export async function getRunConversationCosts(runId: string) {
     > & {
       estimatedMicros: number;
       equivalentMicros: number;
-      chargeMicros: number | null;
+      chargeUsd: number | null;
       chargeIncomplete: boolean;
     }
   >();
@@ -91,13 +156,8 @@ export async function getRunConversationCosts(runId: string) {
     unavailable: 0,
     unconfirmed: 0,
   };
-  const geminiApi = {
-    expected: 0,
-    completed: 0,
-    failed: 0,
-    pending: 0,
-    verifiedExplanations: 0,
-  };
+  const geminiApi = blankProgress();
+  const openaiApi = blankProgress();
   for (const {
     row,
     engine,
@@ -106,7 +166,7 @@ export async function getRunConversationCosts(runId: string) {
   } of captures) {
     const visibleStatus = publicFollowupStatus(
       row.status,
-      engine === "gemini_api",
+      aiEngineIsDiagnosticApi(engine),
       row.modelVerification,
     );
     const status =
@@ -115,11 +175,12 @@ export async function getRunConversationCosts(runId: string) {
         : visibleStatus;
     followups[status]++;
 
-    if (engine === "gemini_api") {
-      geminiApi.expected++;
-      geminiApi[observationStatus]++;
+    if (aiEngineIsDiagnosticApi(engine)) {
+      const progress = engine === "gemini_api" ? geminiApi : openaiApi;
+      progress.expected++;
+      progress[observationStatus]++;
       if (row.status === "completed" && row.modelVerification === "verified")
-        geminiApi.verifiedExplanations++;
+        progress.verifiedExplanations++;
     }
     if (!provider) continue;
     const isOpenRouter = provider === "openrouter";
@@ -136,12 +197,17 @@ export async function getRunConversationCosts(runId: string) {
       unknownOperations: 0,
       estimatedMicros: 0,
       equivalentMicros: 0,
-      chargeMicros: null,
+      chargeUsd: null,
       chargeIncomplete: false,
     };
     if (row.priceMicros > 0 || !isOpenRouter) {
       summary.estimatedUnits += units;
       summary.estimatedMicros += (isOpenRouter ? 1 : units) * row.priceMicros;
+    }
+    if (isOpenRouter && row.status === "pending") {
+      const remaining = Math.max(0, units - operations.length);
+      summary.unknownOperations += remaining;
+      summary.chargeIncomplete ||= remaining > 0;
     }
     for (const operation of operations) {
       if (operation.units === null) summary.unknownOperations++;
@@ -150,22 +216,52 @@ export async function getRunConversationCosts(runId: string) {
         if (!isOpenRouter)
           summary.equivalentMicros += operation.units * row.priceMicros;
       }
-      if (operation.chargeMicros === null && operation.units !== 0)
+      const charge = operationCharge(operation);
+      if (charge === null && operation.units !== 0)
         summary.chargeIncomplete = true;
-      if (operation.chargeMicros !== null)
-        summary.chargeMicros =
-          (summary.chargeMicros ?? 0) + operation.chargeMicros;
+      if (charge !== null)
+        summary.chargeUsd = (summary.chargeUsd ?? 0) + charge;
     }
     usage.set(provider, summary);
   }
   return {
     followups,
     ...(geminiApi.expected > 0 && { geminiApi }),
+    ...(openaiApi.expected > 0 && { openaiApi }),
+    usageByEngine: (["gemini_api", "openai_api"] as const).flatMap((engine) => {
+      const pairs = captures.filter((capture) => capture.engine === engine);
+      if (!pairs.length) return [];
+      const operations = operationRows.filter(
+        (operation) => operation.engine === engine,
+      );
+      const pendingForStep = (step: number) =>
+        pairs.filter(
+          ({ row }) =>
+            row.status === "pending" &&
+            !byObservation[row.observationId]?.some((op) => op.step === step),
+        ).length;
+      return [
+        {
+          engine,
+          provider: "openrouter" as const,
+          estimatedUsd:
+            pairs.reduce((sum, { row }) => sum + row.priceMicros, 0) / 1e6,
+          ...totals(operations, pendingForStep(1) + pendingForStep(2)),
+          turns: ([1, 2] as const).map((step) => ({
+            step,
+            ...totals(
+              operations.filter((operation) => operation.step === step),
+              pendingForStep(step),
+            ),
+          })),
+        },
+      ];
+    }),
     usage: [...usage.values()].map(
       ({
         estimatedMicros,
         equivalentMicros,
-        chargeMicros,
+        chargeUsd,
         chargeIncomplete,
         ...summary
       }) => ({
@@ -174,7 +270,9 @@ export async function getRunConversationCosts(runId: string) {
         equivalentUsd:
           summary.provider === "openrouter" ? null : equivalentMicros / 1e6,
         confirmedChargeUsd:
-          chargeMicros === null || chargeIncomplete ? null : chargeMicros / 1e6,
+          chargeUsd === null || chargeIncomplete
+            ? null
+            : Number(chargeUsd.toPrecision(15)),
       }),
     ),
   };
@@ -204,7 +302,7 @@ export async function addConversationProgress(
         ...row,
         followupStatus: publicFollowupStatus(
           followup.status,
-          row.engine === "gemini_api",
+          aiEngineIsDiagnosticApi(row.engine),
           followup.modelVerification,
         ),
       };

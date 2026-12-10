@@ -44,15 +44,23 @@ const reply = {
   costUsd: 0.01,
   receipt: "private-receipt",
   searchRequests: 0,
+  nativeSearchUsed: false,
 };
-const firstReply = { ...reply, continuationContext: "private-replay" };
+const firstReply = {
+  ...reply,
+  continuationContext: "private-replay",
+};
 
 beforeEach(() => {
   first.mockResolvedValue(firstReply);
   second.mockResolvedValue(reply);
 });
 
-function run(maxCostUsd = input.maxCostUsd) {
+function run(
+  maxCostUsd = input.maxCostUsd,
+  projectPrice?: typeof input.price,
+  engine: "gemini_api" | "openai_api" = "gemini_api",
+) {
   // oxlint-disable-next-line typescript-eslint/no-unsafe-type-assertion -- the test only implements the Workflows step.do boundary
   const steps = {
     do: async (
@@ -64,8 +72,22 @@ function run(maxCostUsd = input.maxCostUsd) {
       return fn();
     },
   } as unknown as WorkflowStep;
-  return runGeminiDiagnostic({ ...input, maxCostUsd }, steps);
+  return runGeminiDiagnostic(
+    {
+      ...input,
+      maxCostUsd,
+      ...(projectPrice ? { engine, projectPrice } : {}),
+    },
+    steps,
+  );
 }
+
+const withSearchPrice = {
+  ...input.price,
+  searchAllowanceUsd: 0.014,
+  firstTurnMaxUsd: 0.054,
+  pairMaxUsd: 0.074,
+};
 
 it("checks two real-provider pairs without search and returns verified evidence and cost", async () => {
   second.mockResolvedValueOnce(reply).mockResolvedValueOnce({
@@ -126,6 +148,65 @@ it("stops the batch if a charge is unknown and preserves the initial answer", as
   });
   expect(first).toHaveBeenCalledTimes(1);
   expect(second).not.toHaveBeenCalled();
+});
+
+it("requires first-turn native search and citations in the representative case", async () => {
+  const openAiReply = {
+    ...firstReply,
+    model: "openai/gpt-5-mini-2025-08-07",
+    provider: "OpenAI",
+  };
+  const searchAnswer = normalizeAiAnswer("Example with a source", [
+    { url: "https://example.test/guide", title: "Guide" },
+  ]);
+  first.mockResolvedValueOnce(openAiReply).mockResolvedValueOnce({
+    ...openAiReply,
+    answer: searchAnswer,
+    nativeSearchUsed: true,
+    searchRequests: 1,
+  });
+  second.mockResolvedValueOnce(openAiReply).mockResolvedValueOnce({
+    ...openAiReply,
+    answer: normalizeAiAnswer("La página de ejemplo aporta evidencia.", []),
+  });
+  const result = await run(0.25, withSearchPrice, "openai_api");
+  expect(result).toMatchObject({
+    estimatedCostUsd: 0.134,
+    cases: [
+      { kind: "synthetic", status: "verified" },
+      {
+        kind: "project",
+        status: "verified",
+        nativeSearchRequired: true,
+        first: { nativeSearchUsed: true, sources: searchAnswer.citations },
+        second: { model: openAiReply.model, nativeSearchUsed: false },
+      },
+    ],
+  });
+});
+
+it("preserves the answer and charge without making a continuation when native search is unattested", async () => {
+  const result = await run(0.25, withSearchPrice);
+  expect(result.cases[1]).toMatchObject({
+    status: "unverified",
+    first: { text: canary, costUsd: 0.01 },
+    explanation: null,
+    second: null,
+  });
+  expect(second).toHaveBeenCalledTimes(1);
+});
+
+it("withholds a synthetic explanation that failed to recall the first turn", async () => {
+  second.mockResolvedValueOnce({
+    ...reply,
+    answer: normalizeAiAnswer("No recuerdo el identificador.", []),
+  });
+  expect((await run()).cases[0]).toMatchObject({
+    status: "unverified",
+    canaryMatched: false,
+    explanation: null,
+    second: { costUsd: 0.01 },
+  });
 });
 
 it("stops the batch when OpenRouter may have accepted the first request", async () => {

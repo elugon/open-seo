@@ -3,14 +3,16 @@ import {
   aiAnswerCoverage,
   summarizeAiBrands,
 } from "@/shared/ai-visibility-results";
+import { aiEngineIsDiagnosticApi } from "@/shared/ai-visibility";
 import type {
   AiAnswer,
   AiFollowup,
-  AiObservationRow,
   AiResults,
   AiRun,
   AiSourceRow,
   AiSources,
+  AiWebEvidenceKind,
+  AiWebEvidenceItem,
 } from "@/shared/ai-visibility";
 import type {
   AiPageResultsInput,
@@ -24,7 +26,15 @@ import {
 } from "../repositories/AiVisibilityRepository";
 import type { ObservationWithPrompt } from "../repositories/AiVisibilityRepository";
 import { markdownToText } from "../providers/dataforseoEvidence";
-import { AiVisibilityError, publicAiAnswerError } from "./aiVisibilityErrors";
+import { AiVisibilityError } from "./aiVisibilityErrors";
+import {
+  loadWebEvidencePage,
+  webEvidenceView,
+} from "./aiVisibilityWebEvidence";
+import {
+  aiObservationRows,
+  type AiObservationEvidence,
+} from "./aiVisibilityObservationView";
 import { pageAiAnswer } from "./aiVisibilityAnswerPage";
 import {
   getConversationDetails,
@@ -37,20 +47,30 @@ import {
   ownedAiDomain,
 } from "./aiVisibilityMatching";
 
-export function aiRunView(
-  run: RunRow,
-  observations: Pick<ObservationRow, "status">[],
-): AiRun {
+function runObservationCounts(observations: Pick<ObservationRow, "status">[]) {
   const completed = observations.filter((o) => o.status === "completed").length;
   const failed = observations.filter((o) => o.status === "failed").length;
   return {
-    id: run.id,
-    status: run.status,
-    trigger: run.trigger,
     expected: observations.length,
     completed,
     failed,
     pending: observations.length - completed - failed,
+  };
+}
+
+export function aiRunView(
+  run: RunRow,
+  observations: Pick<ObservationRow, "status" | "engine">[],
+): AiRun {
+  const web = observations.filter(
+    ({ engine }) => !aiEngineIsDiagnosticApi(engine),
+  );
+  return {
+    id: run.id,
+    status: run.status,
+    trigger: run.trigger,
+    ...runObservationCounts(observations),
+    web: runObservationCounts(web),
     createdAt: run.createdAt,
     completedAt: run.completedAt,
     // Manual and baseline runs collect live answers, which arrive within seconds.
@@ -58,48 +78,9 @@ export function aiRunView(
   };
 }
 
-type Evidence = Awaited<ReturnType<typeof repo.getEvidence>>;
-
-function rowsFor(
-  observations: ObservationWithPrompt[],
-  evidence: Evidence,
-): AiObservationRow[] {
-  const sources = groupByProp(evidence.sources, "observationId");
-  const matches = groupByProp(evidence.matches, "observationId");
-  return observations.map((o) => ({
-    id: o.id,
-    runId: o.runId,
-    promptId: o.promptId,
-    prompt: o.prompt,
-    topic: o.topic,
-    branded: o.branded,
-    engine: o.engine,
-    methodology: o.methodology,
-    status: o.status,
-    answerStatus:
-      o.status !== "completed"
-        ? null
-        : o.answerMarkdown
-          ? "answered"
-          : "no_answer",
-    collectedAt: o.collectedAt,
-    error: publicAiAnswerError(o.error),
-    citationCount: sources[o.id]?.length ?? 0,
-    brands: (matches[o.id] ?? []).map((m) => ({
-      // Runs collected before the aiBrands fallback stored "" for unnamed competitors.
-      name: m.name || m.domain,
-      domain: m.domain,
-      own: m.own,
-      mentioned: m.mentioned,
-      cited: m.cited,
-      firstMention: m.firstMention,
-    })),
-  }));
-}
-
 async function loadAiResultSet(
   rawInput: Omit<AiResultsInput, "cursor" | "limit">,
-  { includeGeminiApi = false } = {},
+  { includeDiagnosticApi = false } = {},
 ) {
   const input = {
     ...rawInput,
@@ -138,12 +119,12 @@ async function loadAiResultSet(
       (!input.topic || o.topic === input.topic) &&
       (input.engines
         ? input.engines.includes(o.engine)
-        : includeGeminiApi || o.engine !== "gemini_api") &&
+        : includeDiagnosticApi || !aiEngineIsDiagnosticApi(o.engine)) &&
       (input.branded === "all" ||
         (input.branded === "branded" ? o.branded : !o.branded)),
   );
   const evidence = await repo.getEvidence(scoped.map((o) => o.id));
-  const rows = rowsFor(scoped, evidence);
+  const rows = aiObservationRows(scoped, evidence);
   // A gap: a competitor appears where your brand is neither named nor cited.
   const filtered = input.competitorGap
     ? rows.filter((row) => {
@@ -168,8 +149,8 @@ async function loadAiResultSet(
     totalCount: filtered.length,
     summaries: summarizeAiBrands(filtered),
     coverage: aiAnswerCoverage(
-      includeGeminiApi && !input.engines
-        ? rows.filter((row) => row.engine !== "gemini_api")
+      includeDiagnosticApi && !input.engines
+        ? rows.filter((row) => !aiEngineIsDiagnosticApi(row.engine))
         : rows,
     ),
     appliedFilters: {
@@ -223,7 +204,12 @@ export async function loadAiPageResults(input: AiPageResultsInput) {
 }
 
 export async function loadAiAnswer(
-  input: { projectId: string; observationId: string; cursor?: string | null },
+  input: {
+    projectId: string;
+    observationId: string;
+    cursor?: string | null;
+    evidence?: AiWebEvidenceKind;
+  },
   { full = false, maxPageChars = Infinity } = {},
 ): Promise<AiAnswer> {
   const observation = await repo.getObservation(input.observationId);
@@ -236,6 +222,14 @@ export async function loadAiAnswer(
       "This answer is not available in the selected project.",
     );
   const ids = [observation.id];
+  if (input.evidence)
+    return loadWebEvidencePage(
+      observation,
+      run,
+      input.evidence,
+      input.cursor,
+      maxPageChars,
+    );
   const [evidence, followups] = await Promise.all([
     repo.getEvidence(ids),
     getConversationDetails(ids),
@@ -252,17 +246,20 @@ export async function loadAiAnswer(
 /** Every answer of one run in full, from a single result-set read. */
 export async function loadAiFullAnswers(input: AiResultsInput) {
   const { result, run, observations, evidence } = await loadAiResultSet(input, {
-    includeGeminiApi: true,
+    includeDiagnosticApi: true,
   });
   const sources = groupByProp(evidence.sources, "observationId");
   const matches = groupByProp(evidence.matches, "observationId");
   // Rows carry the competitor-gap filter; observations do not.
   const rowIds = new Set(result.rows.map((row) => row.id));
   const exportedObservations = observations.filter((o) => rowIds.has(o.id));
-  const [followups, runWithCosts] = await Promise.all([
-    getConversationDetails(exportedObservations.map(({ id }) => id)),
+  const observationIds = exportedObservations.map(({ id }) => id);
+  const [followups, runWithCosts, webEvidence] = await Promise.all([
+    getConversationDetails(observationIds),
     runWithConversationCosts(result.run),
+    repo.getWebEvidence(observationIds),
   ]);
+  const webByObservation = groupByProp(webEvidence, "observationId");
   const answers = run
     ? exportedObservations.map((observation) =>
         answerView(
@@ -273,6 +270,7 @@ export async function loadAiFullAnswers(input: AiResultsInput) {
             matches: matches[observation.id] ?? [],
           },
           followups.get(observation.id),
+          webByObservation[observation.id] ?? [],
         ),
       )
     : [];
@@ -282,10 +280,11 @@ export async function loadAiFullAnswers(input: AiResultsInput) {
 function answerView(
   observation: ObservationWithPrompt,
   run: RunRow,
-  evidence: Evidence,
+  evidence: AiObservationEvidence,
   followup?: AiFollowup,
+  webItems?: (AiWebEvidenceItem & { kind: AiWebEvidenceKind })[],
 ): AiAnswer {
-  const row = rowsFor([observation], evidence)[0];
+  const row = aiObservationRows([observation], evidence)[0];
   if (followup) row.followupStatus = followup.status;
   const markdown = observation.answerMarkdown;
   const answerText = markdown ? markdownToText(markdown) : null;
@@ -294,6 +293,15 @@ function answerView(
     answerText,
     answerMarkdown: markdown,
     ...(followup && { followup }),
+    ...(!followup &&
+      observation.engine === "google_ai_mode" && {
+        followupUnavailableReason:
+          "A follow-up is unavailable for this Google AI Mode capture.",
+      }),
+    ...(observation.engine === "chatgpt" &&
+      !observation.methodology && {
+        webEvidence: webEvidenceView(observation, webItems),
+      }),
     nextCursor: null,
     sources: evidence.sources.map(({ url, domain, title, position }) => ({
       url,

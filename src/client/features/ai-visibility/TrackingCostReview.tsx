@@ -229,15 +229,15 @@ export function TrackingCostReview({
                 {scheduling ? "Estimated cost per run" : "Estimated cost"}
               </FieldLabel>
               <span className="text-2xl font-semibold tabular-nums">
-                {cost.followupCount || cost.geminiApi
+                {cost.followupCount || cost.geminiApi || cost.openaiApi
                   ? followupCostUsd(plannedCostUsd)
                   : aiMoney(plannedCostUsd)}
               </span>
               <FieldDescription>
                 {/* No per-answer price: engines cost different amounts. */}
                 {scheduling && pilotBlocked
-                  ? "Web-tracking estimate while Gemini API is unavailable."
-                  : `${cost.observations} ${cost.observations === 1 ? "answer" : "answers"}${scheduling ? ` · about ${aiMoney(cost.monthlyCostUsd)} a month (${cost.checksPerMonth} ${cost.checksPerMonth === 1 ? "run" : "runs"})` : cost.followupCount ? "" : ` · live answers, ready in ${aiLiveRunDuration(cost.observations)}`}`}
+                  ? "Estimate for the series ready for scheduled tracking."
+                  : `${cost.observations} ${cost.observations === 1 ? "answer" : "answers"}${scheduling ? ` · about ${aiMoney(pilotBlocked ? plannedCostUsd * cost.checksPerMonth : cost.monthlyCostUsd)} a month (${cost.checksPerMonth} ${cost.checksPerMonth === 1 ? "run" : "runs"})` : cost.followupCount ? "" : ` · live answers, ready in ${aiLiveRunDuration(cost.observations)}`}`}
               </FieldDescription>
               {scheduling &&
                 tracker.followupsEnabled &&
@@ -258,8 +258,8 @@ export function TrackingCostReview({
             {pilotBlocked && (
               <p className="text-sm text-muted-foreground">
                 {mode === "schedule"
-                  ? "Scheduled runs can still collect your web-tracking answers while Gemini API is unavailable or exceeds its approved cost."
-                  : "Review Gemini API availability and its approved cost in Tracking settings before starting this check."}
+                  ? "Scheduled runs skip API series that are unavailable or exceed their approved cost. Eligible series and web tracking can still run."
+                  : "Review API availability and approved costs in Tracking settings before starting this check."}
               </p>
             )}
             {overScheduledCap && legacyReady !== false && (
@@ -282,24 +282,43 @@ function reviewCostDecision(
   mode: "check" | "schedule",
 ) {
   // Run now collects live answers; scheduled runs use the cheaper queue.
-  const pilot = cost?.geminiApi;
+  const pilot = cost?.geminiApi ?? cost?.openaiApi;
   const overScheduledCap =
     mode === "schedule" &&
     Boolean(tracker.followupsEnabled) &&
     (pilot?.legacyScheduledUsd ?? cost?.costUsd ?? 0) >
       (tracker.followupsMaxCostUsd ?? 0);
-  const pilotBlocked = Boolean(
-    tracker.geminiApiEnabled &&
-    (!pilot?.ready ||
-      pilot.estimatedUsd == null ||
-      pilot.estimatedUsd > (tracker.geminiApiMaxCostUsd ?? 0)),
+  const apiQuotes = [
+    {
+      enabled: tracker.geminiApiEnabled,
+      quote: cost?.geminiApi,
+      max: tracker.geminiApiMaxCostUsd,
+    },
+    {
+      enabled: tracker.openaiApiEnabled,
+      quote: cost?.openaiApi,
+      max: tracker.openaiApiMaxCostUsd,
+    },
+  ].filter(({ enabled }) => enabled);
+  const pilotBlocked = apiQuotes.some(
+    ({ quote, max }) =>
+      !quote?.ready ||
+      quote.estimatedUsd == null ||
+      quote.estimatedUsd > (max ?? 0),
+  );
+  const excludedUsd = apiQuotes.reduce(
+    (sum, { quote, max }) =>
+      quote?.estimatedUsd != null &&
+      (!quote.ready || quote.estimatedUsd > (max ?? 0))
+        ? sum + quote.estimatedUsd
+        : sum,
+    0,
   );
   const plannedCostUsd =
-    (mode === "check"
-      ? cost?.runNowCostUsd
-      : pilotBlocked
-        ? pilot?.legacyScheduledUsd
-        : cost?.costUsd) ?? 0;
-  const legacyReady = pilot?.legacyReady ?? cost?.followupsReady;
+    mode === "check"
+      ? (cost?.runNowCostUsd ?? 0)
+      : Math.max(0, (cost?.costUsd ?? 0) - excludedUsd);
+  const legacyReady =
+    cost?.webReady ?? pilot?.legacyReady ?? cost?.followupsReady;
   return { overScheduledCap, pilotBlocked, plannedCostUsd, legacyReady };
 }

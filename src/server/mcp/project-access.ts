@@ -101,6 +101,7 @@ const projectPermissions: Record<string, ProjectPermission> = {
 const ownerOnlyTools = new Set([
   "create_project",
   "gemini_api_diagnostic",
+  "openrouter_api_diagnostic",
   "submit_indexnow_urls",
   "set_report_sharing",
   "save_project_website_setup",

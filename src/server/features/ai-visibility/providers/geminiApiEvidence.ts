@@ -1,9 +1,31 @@
 import { z } from "zod";
+import type { DiagnosticApiEngine } from "@/shared/ai-visibility";
 import { normalizeAiAnswer } from "./dataforseoEvidence";
 
-export const geminiApiModel = "google/gemini-3.8-flash-20260902";
-export const geminiApiProvider = "google-ai-studio";
-export const geminiApiProviderName = "Google AI Studio";
+export const openRouterConversationProfiles = {
+  gemini_api: {
+    model: "google/gemini-3.8-flash-20260902",
+    canonicalModel: "google/gemini-3.8-flash",
+    provider: "google-ai-studio",
+    providerName: "Google AI Studio",
+    searchType: "google_search",
+  },
+  openai_api: {
+    model: "openai/gpt-5-mini-2025-08-07",
+    canonicalModel: "openai/gpt-5-mini",
+    provider: "openai",
+    providerName: "OpenAI",
+    searchType: "web_search",
+  },
+} as const;
+
+function expectedProvider(
+  provider: string | null,
+  engine: DiagnosticApiEngine,
+) {
+  const profile = openRouterConversationProfiles[engine];
+  return provider === profile.provider || provider === profile.providerName;
+}
 
 const identifier = z
   .string()
@@ -25,6 +47,7 @@ const responseSchema = z.object({
   ]),
   model: z.unknown().optional(),
   provider: z.unknown().optional(),
+  service_tier: z.unknown().optional(),
   openrouter_metadata: z.unknown().optional(),
   output: z.array(z.unknown()).max(64).default([]),
   output_text: z.unknown().optional(),
@@ -75,21 +98,24 @@ const usageSchema = z.object({
   server_tool_use_details: z.unknown().optional(),
 });
 const searchUsageSchema = z.object({
-  web_search_requests: z.number().int().nonnegative(),
+  web_search_requests: z.number().int().nonnegative().nullish(),
+  tool_calls_executed: z.number().int().nonnegative().nullish(),
 });
 
-export function isExpectedGeminiApiIdentity(identity: {
-  model: string | null;
-  provider: string | null;
-}) {
+export function isExpectedGeminiApiIdentity(
+  identity: { model: string | null; provider: string | null },
+  engine: DiagnosticApiEngine = "gemini_api",
+) {
   return (
-    identity.model === geminiApiModel &&
-    (identity.provider === geminiApiProviderName ||
-      identity.provider === geminiApiProvider)
+    identity.model === openRouterConversationProfiles[engine].model &&
+    expectedProvider(identity.provider, engine)
   );
 }
 
-function routingIdentity(response: z.infer<typeof responseSchema>) {
+function routingIdentity(
+  response: z.infer<typeof responseSchema>,
+  engine: DiagnosticApiEngine,
+) {
   const evidence = selectedRouteSchema.safeParse(response.openrouter_metadata);
   const routes = evidence.success
     ? evidence.data.endpoints.available.filter(({ selected }) => selected)
@@ -97,7 +123,13 @@ function routingIdentity(response: z.infer<typeof responseSchema>) {
   const selected = routes.length === 1 ? routes[0] : undefined;
   const reportedModel = identifier.safeParse(response.model).data ?? null;
   const reportedProvider = identifier.safeParse(response.provider).data ?? null;
-  if (routes.length > 1) return { model: reportedModel, provider: null };
+  if (
+    routes.length > 1 ||
+    (engine === "openai_api" &&
+      response.service_tier != null &&
+      response.service_tier !== "default")
+  )
+    return { model: reportedModel, provider: null };
   const routeProvider = selected?.provider ?? null;
   const provider = routeProvider ?? reportedProvider;
   if (
@@ -105,37 +137,34 @@ function routingIdentity(response: z.infer<typeof responseSchema>) {
     reportedProvider &&
     routeProvider !== reportedProvider &&
     !(
-      isExpectedGeminiApiIdentity({
-        model: geminiApiModel,
-        provider: routeProvider,
-      }) &&
-      isExpectedGeminiApiIdentity({
-        model: geminiApiModel,
-        provider: reportedProvider,
-      })
+      expectedProvider(routeProvider, engine) &&
+      expectedProvider(reportedProvider, engine)
     )
   ) {
     return { model: reportedModel, provider: null };
   }
   // The catalog uses an undated canonical ID. Accept a dated version only
   // when the response or the actually selected route attests it.
-  const canonicalModel = geminiApiModel.slice(0, -9);
+  const { model: datedModel, canonicalModel } =
+    openRouterConversationProfiles[engine];
   const model =
-    reportedModel === canonicalModel && selected?.model === geminiApiModel
-      ? geminiApiModel
+    reportedModel === canonicalModel && selected?.model === datedModel
+      ? datedModel
       : (reportedModel ?? selected?.model ?? null);
   const conflictingRoute =
     selected &&
-    selected.model !== geminiApiModel &&
+    selected.model !== datedModel &&
     selected.model !== canonicalModel;
   return {
-    model:
-      conflictingRoute && model === geminiApiModel ? selected.model : model,
+    model: conflictingRoute && model === datedModel ? selected.model : model,
     provider,
   };
 }
 
-export function readGeminiApiResponse(raw: unknown) {
+export function readGeminiApiResponse(
+  raw: unknown,
+  engine: DiagnosticApiEngine,
+) {
   const parsed = responseSchema.safeParse(raw);
   if (!parsed.success) return null;
   const response = parsed.data;
@@ -159,18 +188,19 @@ export function readGeminiApiResponse(raw: unknown) {
     ),
   );
   const usage = usageSchema.safeParse(response.usage).data;
+  const searchUsage = searchUsageSchema.safeParse(
+    usage?.server_tool_use_details,
+  ).data;
   const receipt = receiptSchema.safeParse(response.id).data;
   const pipeline =
     pipelineSchema.safeParse(response.openrouter_metadata).data?.pipeline ?? [];
   return {
     reply: {
-      ...routingIdentity(response),
+      ...routingIdentity(response, engine),
       answer,
       costUsd: costSchema.safeParse(usage?.cost).data ?? null,
       receipt,
-      searchRequests:
-        searchUsageSchema.safeParse(usage?.server_tool_use_details).data
-          ?.web_search_requests ?? null,
+      searchRequests: searchUsage?.web_search_requests ?? null,
     },
     pipeline: {
       compressed: pipeline.some(({ type }) => type === "context_compression"),
@@ -178,9 +208,13 @@ export function readGeminiApiResponse(raw: unknown) {
         ({ type, name }) => type === "plugin" && name === "web-search",
       ),
       serverTools: pipeline.some(({ type }) => type === "server_tools"),
+      nativeSearch: pipeline.some(
+        ({ type, data }) => type === "server_tools" && data?.mode === "native",
+      ),
       sdkSearch: pipeline.some(
         ({ type, data }) => type === "server_tools" && data?.mode === "sdk",
       ),
+      toolCallsExecuted: (searchUsage?.tool_calls_executed ?? 0) > 0,
     },
     output: response.output,
     completed: response.status === "completed",

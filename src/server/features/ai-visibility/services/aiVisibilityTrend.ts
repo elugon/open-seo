@@ -1,4 +1,5 @@
 import { groupByProp } from "remeda";
+import { aiEngineIsDiagnosticApi } from "@/shared/ai-visibility";
 import type {
   AiEngine,
   AiTrend,
@@ -188,11 +189,17 @@ export async function loadAiTrend(input: AiTrendInput): Promise<AiTrend> {
     const all = rowsByRun[run.id] ?? [];
     // Prompts that name the brand would always mention it.
     const rows = all.filter(
-      (row) => !row.branded && row.engine !== "gemini_api",
+      (row) =>
+        !row.branded &&
+        (input.engines
+          ? input.engines.includes(row.engine)
+          : !aiEngineIsDiagnosticApi(row.engine)),
     );
     const coverage = emptyCoverage();
-    addCoverage(coverage, rows);
-    addCoverage(period.coverage, rows);
+    if (rows.length || !input.engines) {
+      addCoverage(coverage, rows);
+      addCoverage(period.coverage, rows);
+    }
     const keyed = rows.map((row) => ({ key: cellKey(row, run), row }));
     for (const { key, row } of keyed) {
       methodologies.add(row.methodology);
@@ -251,12 +258,14 @@ export async function loadAiTrend(input: AiTrendInput): Promise<AiTrend> {
           citations: shown(metric(now, before, citationRate)),
         };
       }),
-    runs: runRows.map(({ run, coverage, keyed }) => ({
-      runId: run.id,
-      createdAt: run.createdAt,
-      mentionRate: runRate(keyed, matched.mention, mentionRate),
-      citationRate: runRate(keyed, matched.citation, citationRate),
-      coverage,
-    })),
+    runs: runRows
+      .filter(({ coverage }) => !input.engines || coverage.runs > 0)
+      .map(({ run, coverage, keyed }) => ({
+        runId: run.id,
+        createdAt: run.createdAt,
+        mentionRate: runRate(keyed, matched.mention, mentionRate),
+        citationRate: runRate(keyed, matched.citation, citationRate),
+        coverage,
+      })),
   };
 }

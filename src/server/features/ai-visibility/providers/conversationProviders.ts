@@ -110,7 +110,7 @@ async function requestJson(
       method: body ? "POST" : "GET",
       headers,
       body: body ? JSON.stringify(body) : undefined,
-      redirect: "error",
+      redirect: "manual",
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (!response.ok) {

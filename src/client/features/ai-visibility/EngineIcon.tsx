@@ -70,7 +70,8 @@ export function EngineIcon({
   engine,
   ...props
 }: SVGProps<SVGSVGElement> & { engine: AiEngine }) {
-  if (engine === "chatgpt") return <OpenAIIcon {...props} />;
+  if (engine === "chatgpt" || engine === "openai_api")
+    return <OpenAIIcon {...props} />;
   if (engine === "gemini" || engine === "gemini_api")
     return <Mark paths={GEMINI} {...props} />;
   if (engine === "google_ai_mode") return <AiModeIcon {...props} />;

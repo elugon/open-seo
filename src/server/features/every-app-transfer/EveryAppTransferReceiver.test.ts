@@ -227,13 +227,17 @@ it("clears the self-hosted follow-up approval and spend cap when moving a tracke
       "followups_max_cost_micros",
       "gemini_api_enabled",
       "gemini_api_max_cost_micros",
+      "openai_api_enabled",
+      "openai_api_max_cost_micros",
     ],
-    rows: [["tracker", "own-default", "2026-01-01", 1, 15000, 1, 30000]],
+    rows: [
+      ["tracker", "own-default", "2026-01-01", 1, 15000, 1, 30000, 1, 40000],
+    ],
   });
   expect(response.status).toBe(200);
   expect(
     await rows(
-      "SELECT followups_enabled, followups_max_cost_micros, gemini_api_enabled, gemini_api_max_cost_micros FROM ai_trackers",
+      "SELECT followups_enabled, followups_max_cost_micros, gemini_api_enabled, gemini_api_max_cost_micros, openai_api_enabled, openai_api_max_cost_micros FROM ai_trackers",
     ),
   ).toEqual([
     {
@@ -241,6 +245,8 @@ it("clears the self-hosted follow-up approval and spend cap when moving a tracke
       followups_max_cost_micros: null,
       gemini_api_enabled: 0,
       gemini_api_max_cost_micros: null,
+      openai_api_enabled: 0,
+      openai_api_max_cost_micros: null,
     },
   ]);
 });
@@ -275,9 +281,9 @@ it("moves historical usage without provider handles and leaves unfinished work f
 
   const table = "ai_followup_operations";
   await client.executeMultiple(`
-    INSERT INTO ai_followup_operations (observation_id, step, receipt, continuation_token, context_json, started_at, finalized_at, units, charge_micros)
-    VALUES ('gemini', 1, 'source-receipt', NULL, '{"fixture":"source-context"}', '2026-01-01', '2026-01-01', 2, 10000),
-           ('google', 1, NULL, 'source-token', NULL, '2026-01-01', NULL, NULL, NULL);
+    INSERT INTO ai_followup_operations (observation_id, step, receipt, continuation_token, context_json, started_at, finalized_at, units, charge_micros, charge_usd_exact)
+    VALUES ('gemini', 1, 'source-receipt', NULL, '{"fixture":"source-context"}', '2026-01-01', '2026-01-01', 2, 5719, '0.00571875'),
+           ('google', 1, NULL, 'source-token', NULL, '2026-01-01', NULL, NULL, NULL, NULL);
   `);
   const fetch = vi
     .spyOn(globalThis, "fetch")
@@ -314,13 +320,14 @@ it("moves historical usage without provider handles and leaves unfinished work f
   }
   expect(
     await rows(
-      "SELECT observation_id, units, charge_micros, receipt, continuation_token, context_json FROM ai_followup_operations ORDER BY observation_id",
+      "SELECT observation_id, units, charge_micros, charge_usd_exact, receipt, continuation_token, context_json FROM ai_followup_operations ORDER BY observation_id",
     ),
   ).toEqual([
     {
       observation_id: "gemini",
       units: 2,
-      charge_micros: 10000,
+      charge_micros: 5719,
+      charge_usd_exact: "0.00571875",
       receipt: null,
       continuation_token: null,
       context_json: null,
@@ -329,6 +336,7 @@ it("moves historical usage without provider handles and leaves unfinished work f
       observation_id: "google",
       units: null,
       charge_micros: null,
+      charge_usd_exact: null,
       receipt: null,
       continuation_token: null,
       context_json: null,

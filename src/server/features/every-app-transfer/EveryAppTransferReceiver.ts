@@ -239,11 +239,16 @@ async function receiveRows(transfer: Transfer, command: RowsCommand) {
         value === "pending" ? "reconciliation_required" : value;
     // Recurring charges approved for a self-host provider cannot transfer.
     if (command.table === "ai_trackers") {
-      if (column === "followups_enabled" || column === "gemini_api_enabled")
+      if (
+        column === "followups_enabled" ||
+        column === "gemini_api_enabled" ||
+        column === "openai_api_enabled"
+      )
         return () => 0;
       if (
         column === "followups_max_cost_micros" ||
-        column === "gemini_api_max_cost_micros"
+        column === "gemini_api_max_cost_micros" ||
+        column === "openai_api_max_cost_micros"
       )
         return () => null;
     }

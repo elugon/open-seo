@@ -37,6 +37,7 @@ import { PromptEditor, TrackerPatchReview } from "./TrackerPatchReview";
 import {
   AiQueryError,
   aiVisibilityKey,
+  aiTrackingSurfaces,
   useAiRunProgress,
   useAiVisibilityTracker,
 } from "./shared";
@@ -250,7 +251,15 @@ function PromptTrackingContent({
                 )
               )}
             </div>
-            <VisibilityTrend projectId={projectId} collecting={busy} />
+            <VisibilityTrend
+              projectId={projectId}
+              collecting={busy}
+              surfaces={aiTrackingSurfaces(
+                tracker,
+                progress.run,
+                state.recentRuns,
+              )}
+            />
             <PromptTrackingTabs projectId={projectId} tab={tab} />
             {tab === "prompts" && (
               <PromptList

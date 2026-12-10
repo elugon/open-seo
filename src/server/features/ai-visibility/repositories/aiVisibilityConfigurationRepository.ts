@@ -58,6 +58,8 @@ export function writeConfiguration(tx: Tx, rows: ConfigurationRows) {
           followupsMaxCostMicros: tracker.followupsMaxCostMicros,
           geminiApiEnabled: tracker.geminiApiEnabled,
           geminiApiMaxCostMicros: tracker.geminiApiMaxCostMicros,
+          openaiApiEnabled: tracker.openaiApiEnabled,
+          openaiApiMaxCostMicros: tracker.openaiApiMaxCostMicros,
           chatgpt: tracker.chatgpt,
           gemini: tracker.gemini,
           googleAiOverview: tracker.googleAiOverview,

@@ -150,6 +150,7 @@ export const {
   aiRuns,
   aiObservations,
   aiSources,
+  aiWebEvidence,
   aiMatches,
   aiFollowups,
   aiFollowupSources,

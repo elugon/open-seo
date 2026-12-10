@@ -1,18 +1,14 @@
+import { aiFollowupProviderSchema as followupProvider } from "@/types/schemas/ai-visibility";
 import { z } from "zod";
 import { aiEngineSchema as engine } from "@/types/schemas/ai-visibility";
 import { optionalMetaOutputSchema } from "@/server/mcp/output-schemas";
+export { aiTrendOutput } from "./ai-visibility-trend-output";
 
 const text = z.string();
 const nullableText = text.nullable();
 const count = z.number().int().nonnegative();
 const money = z.number().nonnegative();
 const flag = z.boolean();
-const followupProvider = z.enum([
-  "brightdata",
-  "apify",
-  "serpapi",
-  "openrouter",
-]);
 const followupStatus = z.enum([
   "pending",
   "completed",
@@ -26,6 +22,17 @@ const coverage = z.looseObject({
   failed: count,
   pending: count,
 });
+const apiProgress = coverage.extend({ verifiedExplanations: count }).optional();
+const turnStep = z.union([z.literal(1), z.literal(2)]);
+const apiUsage = z.looseObject({
+  confirmedSubtotalUsd: money,
+  confirmedChargeUsd: money.nullable(),
+  unknownOperations: count,
+  confirmedUnits: money,
+});
+const apiAvailability = z
+  .looseObject({ available: flag, reason: nullableText })
+  .optional();
 export const aiRunOutput = z.looseObject({
   id: text,
   status: z.enum(["queued", "running", "completed", "partial", "failed"]),
@@ -37,7 +44,19 @@ export const aiRunOutput = z.looseObject({
   followups: coverage
     .extend({ unavailable: count, unconfirmed: count })
     .optional(),
-  geminiApi: coverage.extend({ verifiedExplanations: count }).optional(),
+  geminiApi: apiProgress,
+  openaiApi: apiProgress,
+  web: coverage.optional(),
+  usageByEngine: z
+    .array(
+      apiUsage.extend({
+        engine,
+        provider: z.literal("openrouter"),
+        estimatedUsd: money,
+        turns: z.array(apiUsage.extend({ step: turnStep })),
+      }),
+    )
+    .optional(),
   usage: z
     .array(
       z.looseObject({
@@ -65,6 +84,8 @@ export const aiTrackerOutput = z.looseObject({
       followupsMaxCostUsd: money.nullable().optional(),
       geminiApiEnabled: flag.optional(),
       geminiApiMaxCostUsd: money.nullable().optional(),
+      openaiApiEnabled: flag.optional(),
+      openaiApiMaxCostUsd: money.nullable().optional(),
       locationCode: count,
       languageCode: text,
       scheduleInterval: text,
@@ -98,9 +119,8 @@ export const aiTrackerOutput = z.looseObject({
     }),
   ),
   recentRuns: z.array(aiRunOutput),
-  geminiApiAvailability: z
-    .looseObject({ available: flag, reason: nullableText })
-    .optional(),
+  geminiApiAvailability: apiAvailability,
+  openaiApiAvailability: apiAvailability,
   followupAvailability: z
     .array(
       z.looseObject({
@@ -111,6 +131,20 @@ export const aiTrackerOutput = z.looseObject({
     )
     .optional(),
 });
+const apiEstimate = z
+  .looseObject({
+    ready: flag,
+    reason: nullableText,
+    approvalRequired: flag.optional(),
+    pairUsd: money.nullable(),
+    searchUsd: money.nullable(),
+    estimatedUsd: money.nullable(),
+    observations: count,
+    legacyReady: flag,
+    legacyScheduledUsd: money,
+    legacyManualUsd: money,
+  })
+  .optional();
 export const aiCostOutput = z.looseObject({
   promptCount: count,
   engineCount: count,
@@ -127,20 +161,9 @@ export const aiCostOutput = z.looseObject({
   warnings: z.array(text),
   followupCount: count.optional(),
   followupsReady: flag.optional(),
-  geminiApi: z
-    .looseObject({
-      ready: flag,
-      reason: nullableText,
-      approvalRequired: flag.optional(),
-      pairUsd: money.nullable(),
-      searchUsd: money.nullable(),
-      estimatedUsd: money.nullable(),
-      observations: count,
-      legacyReady: flag,
-      legacyScheduledUsd: money,
-      legacyManualUsd: money,
-    })
-    .optional(),
+  webReady: flag.optional(),
+  geminiApi: apiEstimate,
+  openaiApi: apiEstimate,
   providerBreakdown: z
     .array(
       z.looseObject({
@@ -223,11 +246,25 @@ const sources = z.array(
     position: count,
   }),
 );
+const webEvidenceCollection = z.looseObject({
+  status: z.enum(["not_collected", "absent", "provided"]),
+  items: z
+    .array(z.looseObject({ position: count, value: text, title: nullableText }))
+    .optional(),
+});
 export const aiAnswerOutput = z.looseObject({
+  evidencePage: z.enum(["search_results", "fan_out_queries"]).optional(),
   observation,
   answerText: nullableText,
   answerMarkdown: nullableText,
   sources,
+  webEvidence: z
+    .looseObject({
+      search_results: webEvidenceCollection,
+      fan_out_queries: webEvidenceCollection,
+    })
+    .optional(),
+  followupUnavailableReason: text.optional(),
   followup: z
     .looseObject({
       status: followupStatus,
@@ -237,6 +274,17 @@ export const aiAnswerOutput = z.looseObject({
       sources,
       collectedAt: nullableText,
       error: nullableText,
+      turns: z
+        .array(
+          z.looseObject({
+            step: turnStep,
+            chargeUsd: money.nullable(),
+            nativeSearchUsed: flag.nullable(),
+            observedSearchCountry: nullableText,
+            status: z.enum(["pending", "confirmed", "unknown"]),
+          }),
+        )
+        .optional(),
       modelVerification: z
         .looseObject({
           status: z.enum(["verified", "missing", "mismatch"]),
@@ -284,59 +332,6 @@ export const aiSourcesOutput = z.looseObject({
   }),
   groupBy: z.enum(["url", "domain"]),
   truncated: flag,
-});
-const rate = z.number().min(0).max(100).nullable();
-const trendCoverage = z.looseObject({
-  runs: count,
-  expected: count,
-  answered: count,
-  noAnswer: count,
-  failed: count,
-});
-const trendPeriod = z.looseObject({
-  start: text,
-  end: text,
-  coverage: trendCoverage,
-});
-const trendMetric = z.looseObject({
-  current: rate,
-  previous: rate,
-  change: z.number().min(-100).max(100).nullable(),
-  matchedCells: count,
-  currentCells: count,
-  previousCells: count,
-});
-export const aiTrendOutput = z.looseObject({
-  days: count,
-  methodologies: z
-    .array(followupProvider.nullable())
-    .optional()
-    .describe(
-      "Collection methods present in the trend. Null indicates the legacy method.",
-    ),
-  comparison: z.enum([
-    "comparable",
-    "incomplete",
-    "scope_changed",
-    "no_previous",
-    "no_data",
-  ]),
-  current: trendPeriod,
-  previous: trendPeriod,
-  mentions: trendMetric,
-  citations: trendMetric,
-  engines: z.array(
-    z.looseObject({ engine, mentions: trendMetric, citations: trendMetric }),
-  ),
-  runs: z.array(
-    z.looseObject({
-      runId: text,
-      createdAt: text,
-      mentionRate: rate,
-      citationRate: rate,
-      coverage: trendCoverage,
-    }),
-  ),
 });
 export const aiExportOutput = z.looseObject({
   url: text,

@@ -3,8 +3,6 @@ import {
   samAnswerPageBudget,
 } from "@/server/features/sam/samToolOutput";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { AiVisibilityRepository as repo } from "../repositories/AiVisibilityRepository";
-import type { RunRow } from "../repositories/AiVisibilityRepository";
 import { aiPageResultsSchema } from "@/types/schemas/ai-visibility";
 import {
   loadAiAnswer,
@@ -12,9 +10,9 @@ import {
   loadAiResults,
   loadAiSources,
 } from "./aiVisibilityResults";
-import { configuration } from "./aiVisibilityTestFixtures";
 import { exportAiData } from "./aiVisibilityExport";
 import { getTrendObservations } from "../repositories/aiVisibilityTrendRepository";
+import { projectId, seedRun } from "./aiVisibilityResultsTestFixture";
 
 const { testDb } = await vi.hoisted(async () => {
   const { createAiVisibilityTestDb } = await import("../aiVisibilityTestDb");
@@ -26,92 +24,6 @@ vi.mock("cloudflare:workers", () => ({
 }));
 vi.mock("@/db", () => ({ db: testDb.db }));
 vi.mock("@/db/runBatch", () => ({ runBatch: testDb.runBatch }));
-
-const projectId = "project";
-const own = { name: "OpenSEO", domain: "openseo.so", own: true };
-const rival = { name: "Ahrefs", domain: "ahrefs.com", own: false };
-type Answer = {
-  markdown?: string | null;
-  /** The stored error of a failed answer. */
-  failed?: string;
-  mentioned?: string[];
-  cited?: string[];
-  sources?: string[];
-};
-
-/** One run of the given answers, each on its own prompt. */
-async function seedRun(
-  trigger: RunRow["trigger"],
-  answers: Answer[],
-  createdAt = "2026-09-05T12:00:00.000Z",
-) {
-  const config =
-    (await repo.getConfiguration(projectId)) ??
-    configuration({ engines: ["chatgpt"], prompts: [] });
-  const prompts = answers.map((_, index) => ({
-    id: `prompt-${index}`,
-    trackerId: config.tracker.id,
-    topic: "General",
-    text: `Question ${index}?`,
-    paused: false,
-    archived: false,
-    createdAt,
-  }));
-  await repo.saveConfiguration({ ...config, prompts });
-  const runId = `${trigger}-${createdAt}`;
-  await repo.createRun(
-    {
-      id: runId,
-      trackerId: config.tracker.id,
-      projectId,
-      trigger,
-      status: "completed",
-      locationCode: 2840,
-      languageCode: "en",
-      createdAt,
-    },
-    prompts.map((prompt) => ({
-      id: `${runId}:${prompt.id}`,
-      runId,
-      promptId: prompt.id,
-      engine: "chatgpt",
-      branded: false,
-    })),
-  );
-  for (const [index, answer] of answers.entries()) {
-    const id = `${runId}:prompt-${index}`;
-    await repo.persistAnswer({
-      observationId: id,
-      values: answer.failed
-        ? { status: "failed", error: answer.failed }
-        : { status: "completed", answerMarkdown: answer.markdown ?? null },
-      sources: (answer.sources ?? []).map((url, position) => ({
-        id: crypto.randomUUID(),
-        observationId: id,
-        url,
-        domain: new URL(url).hostname,
-        title: null,
-        position: position + 1,
-      })),
-      matches: answer.failed
-        ? []
-        : [own, rival].map((brand) => {
-            const mentioned = !!answer.mentioned?.includes(brand.name);
-            return {
-              id: crypto.randomUUID(),
-              observationId: id,
-              ...brand,
-              mentioned,
-              cited: !!answer.cited?.includes(brand.name),
-              firstMention: mentioned
-                ? (answer.markdown?.indexOf(brand.name) ?? null)
-                : null,
-            };
-          }),
-    });
-  }
-  return runId;
-}
 
 async function seedFollowup(observationId: string, markdown: string | null) {
   await testDb.client.execute({

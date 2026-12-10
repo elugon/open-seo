@@ -15,6 +15,7 @@ export async function saveAiAnswer(
   await repo.persistAnswer({
     observationId,
     firstConversationTurn,
+    webEvidence: answer.webEvidence,
     values: {
       status: "completed",
       collectedAt: answer.collectedAt ?? new Date().toISOString(),

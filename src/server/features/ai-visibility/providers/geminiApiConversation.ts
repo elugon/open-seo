@@ -1,32 +1,33 @@
 import { z } from "zod";
+import type { DiagnosticApiEngine } from "@/shared/ai-visibility";
 import type { OpenRouterAccess } from "@/server/lib/openrouter";
 import { normalizeAiAnswer } from "./dataforseoEvidence";
 import { ConversationProviderError } from "./conversationProviders";
 import {
-  costSchema,
-  geminiApiModel as MODEL,
-  geminiApiProvider as PROVIDER,
-  geminiApiProviderName as PROVIDER_NAME,
   isExpectedGeminiApiIdentity,
-  readGeminiApiResponse,
-  receiptSchema,
+  openRouterConversationProfiles,
 } from "./geminiApiEvidence";
 
+import {
+  fetchOpenRouterJson,
+  generateOpenRouterResponse,
+  isGeminiApiAccess,
+  OPENROUTER,
+} from "./openRouterConversationTransport";
+
+export { isGeminiApiAccess } from "./openRouterConversationTransport";
 export { isExpectedGeminiApiIdentity } from "./geminiApiEvidence";
 
-const OPENROUTER = "https://openrouter.ai/api/v1";
 const MAX_OUTPUT_TOKENS = 2_048;
 const MAX_PROMPT_CHARS = 2_000;
 const MAX_REPLAY_BYTES = 16_384;
-const MAX_RESPONSE_BYTES = 512_000;
-// Google native search can fan out. This is an admission allowance, not a
+// Native search can fan out. This is an admission allowance, not a
 // provider-side hard limit on queries or the final charge.
 const ESTIMATED_SEARCH_QUERIES = 3;
-const KNOWN_REJECTION_STATUS = new Set([
-  400, 401, 402, 403, 404, 405, 413, 422, 429,
-]);
 
 const pricingSnapshot = z.object({
+  // Older Gemini jobs stored the price before the route was included.
+  route: z.object({ model: z.string(), provider: z.string() }).optional(),
   promptUsdPerToken: z.number().positive(),
   completionUsdPerToken: z.number().positive(),
   searchUsdPerRequest: z.number().positive(),
@@ -63,11 +64,11 @@ const catalog = z.object({
   }),
 });
 const pinnedEndpoint = z.object({
-  name: z.literal(`${PROVIDER_NAME} | ${MODEL}`),
-  provider_name: z.literal(PROVIDER_NAME),
+  name: z.string(),
+  provider_name: z.string(),
   status: z.literal(0),
   native_tools: z.object({
-    "openrouter:web_search": z.object({ type: z.literal("google_search") }),
+    "openrouter:web_search": z.object({ type: z.string() }),
   }),
   pricing: z.object({
     prompt: rate,
@@ -80,6 +81,10 @@ const pinnedEndpoint = z.object({
 const searchOutputSchema = z.looseObject({
   type: z.enum(["web_search_call", "openrouter:web_search"]),
 });
+const completedSearchOutputSchema = searchOutputSchema.extend({
+  type: z.literal("web_search_call"),
+  status: z.literal("completed"),
+});
 const replayItemSchema = z.discriminatedUnion("type", [
   z.looseObject({
     type: z.literal("message"),
@@ -90,92 +95,37 @@ const replayItemSchema = z.discriminatedUnion("type", [
   searchOutputSchema,
 ]);
 const replaySchema = z.object({
+  engine: z.enum(["gemini_api", "openai_api"]).default("gemini_api"),
   prompt: z.string().min(1).max(MAX_PROMPT_CHARS),
   instructions: z.string().max(300),
   output: z.array(replayItemSchema).min(1).max(64),
 });
-export function isGeminiApiAccess(
-  access: OpenRouterAccess,
-): access is Extract<OpenRouterAccess, { apiKey: string }> {
-  // A compatible custom endpoint or gateway cannot attest OpenRouter billing
-  // and routing. Never send its credential to the real OpenRouter server.
-  return (
-    "apiKey" in access &&
-    Boolean(access.apiKey.trim()) &&
-    (!access.baseURL || access.baseURL.replace(/\/$/, "") === OPENROUTER)
-  );
-}
-
-async function fetchJson(
-  url: string,
-  key: string,
-  request?: object,
-): Promise<unknown> {
-  try {
-    const headers: Record<string, string> = {
-      Accept: "application/json",
-      Authorization: `Bearer ${key}`,
-    };
-    if (request) {
-      headers["Content-Type"] = "application/json";
-      headers["X-OpenRouter-Metadata"] = "enabled";
-    }
-    const response = await fetch(url, {
-      method: request ? "POST" : "GET",
-      headers,
-      body: request ? JSON.stringify(request) : undefined,
-      // Older Workers reject "error" before fetching. Never forward the key
-      // to a redirect target, and reject the redirect with the HTTP check below.
-      redirect: "manual",
-      signal: AbortSignal.timeout(request ? 90_000 : 10_000),
-    });
-    if (!response.ok) {
-      await response.body?.cancel().catch(() => undefined);
-      throw new ConversationProviderError(
-        request && KNOWN_REJECTION_STATUS.has(response.status)
-          ? "rejected"
-          : "ambiguous",
-      );
-    }
-    const reader = response.body?.getReader();
-    if (!reader) throw new ConversationProviderError("ambiguous");
-    const decoder = new TextDecoder();
-    let bytes = 0;
-    let body = "";
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      bytes += value.byteLength;
-      if (bytes > MAX_RESPONSE_BYTES) {
-        await reader.cancel();
-        throw new ConversationProviderError("ambiguous");
-      }
-      body += decoder.decode(value, { stream: true });
-    }
-    return JSON.parse(body + decoder.decode()) as unknown;
-  } catch (error) {
-    if (error instanceof ConversationProviderError) throw error;
-    throw new ConversationProviderError("ambiguous");
-  }
-}
-
 export async function getGeminiApiPricing(
   access: OpenRouterAccess,
-  options?: { nativeSearch: false },
+  options?: { nativeSearch?: false; engine?: DiagnosticApiEngine },
 ): Promise<GeminiApiPricing | null> {
   if (!isGeminiApiAccess(access)) return null;
+  const profile =
+    openRouterConversationProfiles[options?.engine ?? "gemini_api"];
   try {
     const result = catalog.safeParse(
-      await fetchJson(
-        `${OPENROUTER}/models/${MODEL}/endpoints`,
+      await fetchOpenRouterJson(
+        `${OPENROUTER}/models/${profile.model}/endpoints`,
         access.apiKey.trim(),
       ),
     );
     if (!result.success) return null;
     const endpoint = pinnedEndpoint.safeParse(
-      result.data.data.endpoints.find(({ tag }) => tag === PROVIDER),
+      result.data.data.endpoints.find(({ tag }) => tag === profile.provider),
     );
-    if (!endpoint.success) return null;
+    if (
+      !endpoint.success ||
+      endpoint.data.name !== `${profile.providerName} | ${profile.model}` ||
+      endpoint.data.provider_name !== profile.providerName ||
+      endpoint.data.native_tools["openrouter:web_search"].type !==
+        profile.searchType
+    )
+      return null;
     const { pricing } = endpoint.data;
     const completionUsd = pricing.completion * MAX_OUTPUT_TOKENS;
     const searchAllowanceUsd =
@@ -191,6 +141,7 @@ export async function getGeminiApiPricing(
       pricing.prompt * (MAX_REPLAY_BYTES + 4_096) + completionUsd,
     );
     return {
+      route: { model: profile.model, provider: profile.provider },
       promptUsdPerToken: pricing.prompt,
       completionUsdPerToken: pricing.completion,
       searchUsdPerRequest: pricing.web_search,
@@ -218,14 +169,26 @@ function pricePerMillion(ratePerToken: number) {
     .replace(/\.$/, "");
 }
 
-function requestFields(price: GeminiApiPricing | undefined) {
+function requestFields(
+  price: GeminiApiPricing | undefined,
+  engine: DiagnosticApiEngine,
+) {
+  const profile = openRouterConversationProfiles[engine];
   const approvedPrice = readGeminiApiPricingSnapshot(price);
-  if (!approvedPrice) throw new ConversationProviderError("rejected");
+  if (
+    !approvedPrice ||
+    (approvedPrice.route
+      ? approvedPrice.route.model !== profile.model ||
+        approvedPrice.route.provider !== profile.provider
+      : engine !== "gemini_api")
+  )
+    throw new ConversationProviderError("rejected");
   return {
-    model: MODEL,
+    model: profile.model,
+    ...(engine === "openai_api" ? { service_tier: "default" } : {}),
     provider: {
-      only: [PROVIDER],
-      order: [PROVIDER],
+      only: [profile.provider],
+      order: [profile.provider],
       allow_fallbacks: false,
       max_price: {
         prompt: pricePerMillion(approvedPrice.promptUsdPerToken),
@@ -243,49 +206,39 @@ function requestFields(price: GeminiApiPricing | undefined) {
   };
 }
 
-const generationChargeSchema = z.object({
-  data: z.object({ id: receiptSchema, total_cost: costSchema }),
-});
-
-async function generationCharge(key: string, receipt: string) {
-  try {
-    const url = `${OPENROUTER}/generation?id=${encodeURIComponent(receipt)}`;
-    const parsed = generationChargeSchema.safeParse(await fetchJson(url, key));
-    return parsed.success && parsed.data.data.id === receipt
-      ? parsed.data.data.total_cost
-      : null;
-  } catch {
-    // Metadata can lag generation. A missing receipt is an unknown charge.
-    return null;
-  }
-}
-
-async function generate(access: OpenRouterAccess, request: object) {
-  if (!isGeminiApiAccess(access))
-    throw new ConversationProviderError("rejected");
-  const key = access.apiKey.trim();
-  const result = readGeminiApiResponse(
-    await fetchJson(`${OPENROUTER}/responses`, key, request),
-  );
-  if (!result) throw new ConversationProviderError("ambiguous");
-  const { receipt, costUsd } = result.reply;
-  if (costUsd !== null || !receipt) return result;
-  return {
-    ...result,
-    reply: { ...result.reply, costUsd: await generationCharge(key, receipt) },
-  };
-}
-
 function usedSearch({
   reply,
   output,
   pipeline,
-}: Awaited<ReturnType<typeof generate>>) {
+}: Awaited<ReturnType<typeof generateOpenRouterResponse>>) {
   return (
     pipeline.pluginSearch ||
     pipeline.serverTools ||
+    pipeline.toolCallsExecuted ||
     (reply.searchRequests ?? 0) > 0 ||
     output.some((item) => searchOutputSchema.safeParse(item).success)
+  );
+}
+
+function verifiedNativeSearch(
+  {
+    reply,
+    output,
+    pipeline,
+  }: Awaited<ReturnType<typeof generateOpenRouterResponse>>,
+  engine: DiagnosticApiEngine,
+) {
+  const nativeSearchCall = output.some(
+    (item) => completedSearchOutputSchema.safeParse(item).success,
+  );
+  return (
+    isExpectedGeminiApiIdentity(reply, engine) &&
+    !pipeline.pluginSearch &&
+    !pipeline.sdkSearch &&
+    (nativeSearchCall ||
+      ((reply.searchRequests ?? 0) > 0 &&
+        (pipeline.nativeSearch ||
+          (!pipeline.serverTools && !pipeline.toolCallsExecuted))))
   );
 }
 
@@ -296,7 +249,10 @@ export async function startGeminiApiConversation(input: {
   country: string;
   price?: GeminiApiPricing;
   nativeSearch?: false;
+  requireNativeSearch?: boolean;
+  engine?: DiagnosticApiEngine;
 }) {
+  const engine = input.engine ?? "gemini_api";
   const nativeSearch = input.nativeSearch !== false;
   if (
     !input.prompt.trim() ||
@@ -309,10 +265,12 @@ export async function startGeminiApiConversation(input: {
     throw new ConversationProviderError("rejected");
   }
   const instructions = nativeSearch
-    ? "Responde en español para alguien en España. Utiliza la búsqueda web cuando haga falta y cita las fuentes que uses."
+    ? input.requireNativeSearch
+      ? "Responde en español para alguien en España. Antes de responder usa la búsqueda web y cita las fuentes que hayas consultado."
+      : "Responde en español para alguien en España. Utiliza la búsqueda web cuando haga falta y cita las fuentes que uses."
     : "Responde en español para alguien en España. No busques en la web. Indica qué información no puedes verificar.";
-  const response = await generate(input.access, {
-    ...requestFields(input.price),
+  const response = await generateOpenRouterResponse(input.access, engine, {
+    ...requestFields(input.price, engine),
     instructions,
     input: [{ role: "user", content: input.prompt }],
     ...(nativeSearch
@@ -339,7 +297,9 @@ export async function startGeminiApiConversation(input: {
         }),
   });
   const { reply, output, completed, hasAssistantText, pipeline } = response;
+  const nativeSearchUsed = verifiedNativeSearch(response, engine);
   const context = replaySchema.safeParse({
+    engine,
     prompt: input.prompt,
     instructions,
     output,
@@ -353,10 +313,14 @@ export async function startGeminiApiConversation(input: {
       ? !pipeline.pluginSearch && !pipeline.sdkSearch
       : !usedSearch(response)) &&
     reply.answer.answerMarkdown &&
-    isExpectedGeminiApiIdentity(reply) &&
+    isExpectedGeminiApiIdentity(reply, engine) &&
     replay &&
     new TextEncoder().encode(replay).byteLength <= MAX_REPLAY_BYTES;
-  return { ...reply, ...(eligible ? { continuationContext: replay } : {}) };
+  return {
+    ...reply,
+    nativeSearchUsed,
+    ...(eligible ? { continuationContext: replay } : {}),
+  };
 }
 
 export async function continueGeminiApiConversation(input: {
@@ -364,7 +328,9 @@ export async function continueGeminiApiConversation(input: {
   prompt: string;
   context: string;
   price?: GeminiApiPricing;
+  engine?: DiagnosticApiEngine;
 }) {
+  const engine = input.engine ?? "gemini_api";
   let context: z.infer<typeof replaySchema>;
   try {
     if (
@@ -375,14 +341,17 @@ export async function continueGeminiApiConversation(input: {
       throw new ConversationProviderError("rejected");
     }
     context = replaySchema.parse(JSON.parse(input.context));
-    if (!context.output.some((item) => item.type === "message")) {
+    if (
+      context.engine !== engine ||
+      !context.output.some((item) => item.type === "message")
+    ) {
       throw new ConversationProviderError("rejected");
     }
   } catch {
     throw new ConversationProviderError("rejected");
   }
-  const response = await generate(input.access, {
-    ...requestFields(input.price),
+  const response = await generateOpenRouterResponse(input.access, engine, {
+    ...requestFields(input.price, engine),
     instructions: `${context.instructions} Esta vez responde sobre tu respuesta anterior y usa solo la evidencia ya disponible. Distingue las fuentes consultadas de las sugeridas. Indica cómo comprobar cada mejora.`,
     input: [
       { role: "user", content: context.prompt },
@@ -392,9 +361,13 @@ export async function continueGeminiApiConversation(input: {
     tools: [],
     tool_choice: "none",
   });
-  return response.completed &&
-    !usedSearch(response) &&
-    !response.pipeline.compressed
-    ? response.reply
-    : { ...response.reply, answer: normalizeAiAnswer(null, []) };
+  const answer =
+    response.completed && !usedSearch(response) && !response.pipeline.compressed
+      ? response.reply.answer
+      : normalizeAiAnswer(null, []);
+  return {
+    ...response.reply,
+    answer,
+    nativeSearchUsed: verifiedNativeSearch(response, engine),
+  };
 }

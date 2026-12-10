@@ -1,12 +1,12 @@
 import {
-  followupMarket,
-  followupOffer,
   supportsFollowup,
   followupsSupportedInstallation,
 } from "./aiVisibilityFollowupConfig";
 import { AiVisibilityRepository as repo } from "../repositories/AiVisibilityRepository";
 import {
   aiEngineUsesModelApi,
+  aiEngineIsDiagnosticApi,
+  type DiagnosticApiEngine,
   AI_ENGINE_LABELS,
   AI_UNSUPPORTED_LOCATIONS,
   type AiEngine,
@@ -28,7 +28,10 @@ const CONSUMER_NOTE =
   "One consumer-site answer. Collects in any project market country except unsupportedLocationCodes.";
 const LIVE_NOTE =
   "One answer from the model's live API with web search, at live API pricing. Collects in any project market country except unsupportedLocationCodes.";
-const AI_ENGINE_NOTES: Record<Exclude<AiEngine, "gemini_api">, string> = {
+const AI_ENGINE_NOTES: Record<
+  Exclude<AiEngine, DiagnosticApiEngine>,
+  string
+> = {
   chatgpt: CONSUMER_NOTE,
   gemini: CONSUMER_NOTE,
   google_ai_overview:
@@ -62,7 +65,7 @@ export async function getTracker(input: {
   const brands = project ? aiBrands(project, competitors) : [];
   const own = brands.find((b) => b.own);
   const capabilities = aiEngineSchema.options
-    .filter((engine) => engine !== "gemini_api")
+    .filter((engine) => !aiEngineIsDiagnosticApi(engine))
     .map((engine) => ({
       engine,
       label: AI_ENGINE_LABELS[engine],
@@ -73,10 +76,8 @@ export async function getTracker(input: {
     }));
   const market = config?.tracker ?? project;
   const supportedInstallation = await followupsSupportedInstallation();
-  const [country, geminiApiAccess] =
-    market && supportedInstallation
-      ? await Promise.all([followupMarket(market), getGeminiApiAccess(market)])
-      : [null, null];
+  const geminiApiAccess =
+    market && supportedInstallation ? await getGeminiApiAccess(market) : null;
   const geminiApiAvailability = geminiApiAccess
     ? {
         available: geminiApiAccess.reason === null,
@@ -84,31 +85,20 @@ export async function getTracker(input: {
       }
     : undefined;
   const followupAvailability = supportedInstallation
-    ? await Promise.all(
-        aiEngineSchema.options.filter(supportsFollowup).map(async (engine) => {
-          const offer = country ? await followupOffer(engine, country) : null;
-          const reason = offer
-            ? offer.reason
-            : "Explanations are not enabled for this country and language.";
-          return { engine, available: reason === null, reason };
-        }),
-      )
+    ? aiEngineSchema.options.filter(supportsFollowup).map((engine) => ({
+        engine,
+        available: false,
+        reason:
+          "Web conversation providers were retired. Web tracking uses DataForSEO.",
+      }))
     : undefined;
-  const selected = config ? trackerEngines(config.tracker) : [];
-  const providerConfigured = config?.tracker.followupsEnabled
-    ? selected.every((engine) =>
-        supportsFollowup(engine)
-          ? followupAvailability?.some(
-              (entry) => entry.engine === engine && entry.available,
-            )
-          : providerKey,
-      )
-    : !!providerKey;
+  const providerConfigured = !!providerKey;
   if (!config)
     return {
       configured: false,
       followupAvailability,
       geminiApiAvailability,
+      openaiApiAvailability: geminiApiAvailability,
       tracker: null,
       topics: [],
       prompts: [],
@@ -123,12 +113,18 @@ export async function getTracker(input: {
     configured: true,
     followupAvailability,
     geminiApiAvailability,
+    openaiApiAvailability: geminiApiAvailability,
     tracker: {
       id: tracker.id,
       projectId: tracker.projectId,
       enabled: tracker.enabled,
       followupsEnabled: tracker.followupsEnabled,
       geminiApiEnabled: tracker.geminiApiEnabled,
+      openaiApiEnabled: tracker.openaiApiEnabled,
+      openaiApiMaxCostUsd:
+        tracker.openaiApiMaxCostMicros == null
+          ? null
+          : tracker.openaiApiMaxCostMicros / 1e6,
       geminiApiMaxCostUsd:
         tracker.geminiApiMaxCostMicros == null
           ? null

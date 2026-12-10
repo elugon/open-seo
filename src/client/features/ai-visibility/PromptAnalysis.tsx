@@ -1,3 +1,4 @@
+import { aiEngineIsDiagnosticApi } from "@/shared/ai-visibility";
 import { useState } from "react";
 import { sort } from "remeda";
 import { Button } from "@/client/components/ui/button";
@@ -61,14 +62,15 @@ export function PromptAnalysis({
     executions.find(({ observation }) => observation.id === selectedId) ??
     executions.find(
       (execution) =>
-        execution.observation.engine !== "gemini_api" && answered(execution),
+        !aiEngineIsDiagnosticApi(execution.observation.engine) &&
+        answered(execution),
     ) ??
     executions.find(answered) ??
     executions[0];
   const summaries = summarizeAiBrands(
     executions
       .map(({ observation }) => observation)
-      .filter(({ engine }) => engine !== "gemini_api"),
+      .filter(({ engine }) => !aiEngineIsDiagnosticApi(engine)),
   );
   return (
     <div className="space-y-4">

@@ -10,6 +10,7 @@ import { z } from "zod";
 import {
   geminiApiFixtureStatements,
   verifyGeminiApiPilot,
+  verifyOpenRouterHttpRun,
 } from "./ai-visibility-gemini-api-fixture";
 import { createApiKey } from "./mcp-isolation/auth";
 import { callTool, structured, type Credential } from "./mcp-isolation/mcp";
@@ -92,11 +93,9 @@ test.beforeAll(async ({ playwright, baseURL }) => {
   projectId = await project(anon, owner.key, "Owner");
   otherProjectId = await project(anon, other.key, "Other");
   const saved = await ownerCall("save_ai_visibility_tracker", {
-    followupsEnabled: true,
-    followupsMaxCostUsd: 0.11,
     engines: engines.map(({ engine }) => engine),
-    locationCode: 2840,
-    languageCode: "en",
+    locationCode: 2724,
+    languageCode: "es",
     prompts: [{ text: prompt }],
   });
   const {
@@ -166,31 +165,40 @@ test.afterAll(async () => {
   ]);
 });
 
-test("saved cap and estimate cover three providers and both turns", async () => {
+test("rejects reactivating retired web conversations and quotes DataForSEO", async () => {
   const tracker = await ownerCall("get_ai_visibility_tracker");
   expect(tracker.structuredContent).toMatchObject({
-    data: { tracker: { followupsEnabled: true, followupsMaxCostUsd: 0.11 } },
+    data: { tracker: { followupsEnabled: false } },
   });
-  const quote = await ownerCall("estimate_ai_visibility_cost");
+  const quote = await ownerCall("estimate_ai_visibility_cost", {
+    patch: { followupsEnabled: true },
+  });
   expect(quote.structuredContent).toMatchObject({
     data: {
-      followupCount: 3,
-      followupsReady: true,
+      followupCount: 0,
+      followupsReady: false,
       observations: 3,
-      runNowCostUsd: 0.11,
+      runNowCostUsd: 0.012,
       providerBreakdown: expect.arrayContaining(
-        engines.map(({ engine, provider, units }) =>
-          expect.objectContaining({ engine, provider, units, followups: 1 }),
+        engines.map(({ engine }) =>
+          expect.objectContaining({
+            engine,
+            provider: "dataforseo",
+            units: 1,
+            followups: 0,
+          }),
         ),
       ),
     },
   });
   const declined = await ownerCall("save_ai_visibility_tracker", {
+    followupsEnabled: true,
     followupsMaxCostUsd: 0.1,
   });
   expect(declined.structuredContent).toMatchObject({
     status: "error",
-    code: "COST_LIMIT_EXCEEDED",
+    code: "PROVIDER_NOT_CONFIGURED",
+    message: expect.stringMatching(/retired/),
   });
 });
 
@@ -198,10 +206,10 @@ test("MCP reports diagnostic status and usage separately from original answers",
   const run = await ownerCall("get_ai_visibility_run", { runId });
   expect(run.structuredContent).toMatchObject({
     data: {
-      completed: 4,
+      completed: 5,
       followups: {
-        expected: 4,
-        completed: 3,
+        expected: 5,
+        completed: 4,
         failed: 0,
         pending: 0,
         unavailable: 1,
@@ -248,15 +256,12 @@ test("the tracker displays a finished run's explanations and usage on first load
   });
   try {
     const page = await context.newPage();
-    await page.goto(`/p/${projectId}/ai-visibility`);
-    await page
-      .getByRole("dialog", { name: "One quick setup step" })
-      .getByRole("button", { name: "Dismiss" })
-      .click();
+    await page.goto(`/p/${projectId}`);
+    await page.getByRole("link", { name: "Prompt Tracking" }).click();
     const status = page
       .locator('[aria-live="polite"][aria-atomic="true"]')
       .filter({
-        hasText: "AI explanations · 3 of 4 collected · 1 unavailable",
+        hasText: "AI explanations · 4 of 5 collected · 1 unavailable",
       });
     await expect(status).toBeVisible();
     await page.getByText("Provider usage", { exact: true }).click();
@@ -279,10 +284,6 @@ test("authenticated prompt page displays the same two turns and citations as MCP
   try {
     const page = await context.newPage();
     await page.goto(`/p/${projectId}/ai-visibility/prompts/${promptId}`);
-    await page
-      .getByRole("dialog", { name: "One quick setup step" })
-      .getByRole("button", { name: "Dismiss" })
-      .click();
     await expect(page.getByRole("heading", { name: prompt })).toBeVisible();
     for (const { id, label, provider, engine } of engines) {
       const result = await ownerCall("get_ai_visibility_answer", {
@@ -375,7 +376,7 @@ test("a second workspace cannot read the owner's follow-up by either project ID 
   }
 });
 
-test("Gemini API keeps web coverage separate and exposes the verified explanation and actual cost", async ({
+test("both OpenRouter series keep web coverage separate and expose verified explanations and actual cost", async ({
   browser,
   baseURL,
 }) => {
@@ -389,4 +390,8 @@ test("Gemini API keeps web coverage separate and exposes the verified explanatio
     runId,
     question,
   });
+});
+
+test("authenticates, quotes, activates and runs both API series against HTTP fixtures", async () => {
+  await verifyOpenRouterHttpRun(ownerCall);
 });

@@ -98,6 +98,27 @@ describe("Gemini API reviews", () => {
     expect(review.geminiApi.error).toContain("positive estimate");
   });
 
+  it("requests a separate OpenAI maximum without changing the existing Gemini authorization", () => {
+    const review = reviewTrackerCost(
+      {
+        ...quote,
+        geminiApi: { ...quote.geminiApi, estimatedUsd: 1 },
+        openaiApi: {
+          ...quote.geminiApi,
+          estimatedUsd: 0.75,
+          approvalRequired: true,
+        },
+      },
+      tracker,
+      { openaiApiEnabled: true },
+    );
+
+    expect(review.blocked).toBe(false);
+    expect(review.needsApproval).toBe(true);
+    expect(review.patch.geminiApiMaxCostUsd).toBeUndefined();
+    expect(review.patch.openaiApiMaxCostUsd).toBe(0.75);
+  });
+
   it("blocks an immediate run but prices and permits the web-only schedule", () => {
     function render(mode: "check" | "schedule") {
       const client = new QueryClient({

@@ -24,14 +24,34 @@ export const geminiDiagnosticInput = aiProjectSchema.extend({
     ),
 });
 
+export const openRouterDiagnosticInput = geminiDiagnosticInput.extend({
+  engine: z.enum(["gemini_api", "openai_api"]),
+  quotePromptId: z
+    .uuid()
+    .optional()
+    .describe(
+      "Quote both conversations for this saved prompt without sending requests. Omit start.",
+    ),
+});
+
+const source = z.object({
+  url: z.string(),
+  title: z.string().nullable(),
+  domain: z.string(),
+  position: z.number().int().positive(),
+});
+
 const turn = z.object({
   model: z.string().nullable(),
   provider: z.string().nullable(),
   costUsd: z.number().nonnegative().nullable(),
+  sources: z.array(source).optional(),
+  nativeSearchUsed: z.boolean().optional(),
 });
 
 const diagnosticCase = z.object({
   kind: z.enum(["synthetic", "project"]),
+  nativeSearchRequired: z.boolean().optional(),
   status: z.enum(["verified", "unverified", "failed", "skipped"]),
   reason: z.string().nullable(),
   prompt: z.string(),
@@ -42,7 +62,12 @@ const diagnosticCase = z.object({
   canaryMatched: z.boolean().nullable(),
 });
 
+const mcpTurn = turn.loose().extend({
+  sources: z.array(source.loose()).optional(),
+});
+
 export const geminiDiagnosticResult = z.object({
+  mode: z.literal("native_search").optional(),
   estimatedCostUsd: z.number().nonnegative(),
   confirmedCostUsd: z.number().nonnegative(),
   costComplete: z.boolean(),
@@ -54,8 +79,8 @@ export const geminiDiagnosticResult = z.object({
 export const geminiDiagnosticMcpResult = geminiDiagnosticResult.loose().extend({
   cases: z.array(
     diagnosticCase.loose().extend({
-      first: turn.loose().extend({ text: z.string().nullable() }).nullable(),
-      second: turn.loose().nullable(),
+      first: mcpTurn.extend({ text: z.string().nullable() }).nullable(),
+      second: mcpTurn.nullable(),
     }),
   ),
 });
