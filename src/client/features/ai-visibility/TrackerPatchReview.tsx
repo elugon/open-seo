@@ -48,7 +48,9 @@ export function TrackerPatchReview({
     state.tracker?.enabled ||
     state.tracker?.followupsEnabled ||
     state.tracker?.geminiApiEnabled ||
-    patch.geminiApiEnabled,
+    patch.geminiApiEnabled ||
+    state.tracker?.openaiApiEnabled ||
+    patch.openaiApiEnabled,
   );
   const estimate = useQuery({
     queryKey: [...aiVisibilityKey(projectId), "changeEstimate", patch],

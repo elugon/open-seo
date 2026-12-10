@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { safeHttpUrl } from "@/shared/safe-url";
-import type { AiEngine } from "@/shared/ai-visibility";
+import type { AiEngine, AiWebEvidenceItem } from "@/shared/ai-visibility";
 import type { LlmResponseResult } from "@/server/lib/dataforseoLlmSchemas";
 
 const optionalMarkdown = z.string().max(1_000_000).nullish();
@@ -10,6 +10,8 @@ const resultSchema = z.object({
   // ChatGPT and Gemini LLM Scraper fields.
   markdown: optionalMarkdown,
   sources: sourceList,
+  search_results: z.unknown().optional(),
+  fan_out_queries: z.unknown().optional(),
   // Google organic and AI Mode SERP field.
   items: z.array(z.unknown()).max(500).nullish(),
 });
@@ -44,6 +46,10 @@ export interface AiCitation {
 }
 
 export interface ParsedAiAnswer {
+  webEvidence?: {
+    search_results: AiWebEvidenceItem[] | null;
+    fan_out_queries: AiWebEvidenceItem[] | null;
+  };
   /** Null when the engine gave no answer (or Google showed no AI Overview). */
   answerMarkdown: string | null;
   /** Plain prose for brand matching; empty without an answer. */
@@ -67,10 +73,13 @@ export function parseDataforseoAnswer(
       answerText: "",
       citations: [],
       collectedAt: null,
+      ...(engine === "chatgpt" && {
+        webEvidence: { search_results: null, fan_out_queries: null },
+      }),
     };
-  const parsed = resultSchema.safeParse(raw);
-  if (!parsed.success) return null;
-  const result = parsed.data;
+  const capture = resultSchema.safeParse(raw);
+  if (!capture.success) return null;
+  const result = capture.data;
   let markdown: string | null;
   let sources: unknown[];
   // An AI Mode answer comes back as an `ai_overview` item too.
@@ -92,7 +101,38 @@ export function parseDataforseoAnswer(
     markdown = result.markdown ?? null;
     sources = result.sources ?? [];
   }
-  return normalizeAiAnswer(markdown, sources, result.datetime);
+  const answer = normalizeAiAnswer(markdown, sources, result.datetime);
+  if (engine === "chatgpt") {
+    answer.webEvidence = {
+      search_results: webEvidenceItems(result.search_results, (entry) => {
+        const parsed = sourceSchema.safeParse(entry);
+        if (!parsed.success) return null;
+        const value = safeHttpUrl(withoutNul(parsed.data.url));
+        if (!value || value.length > 4_096) return null;
+        return {
+          value,
+          title: parsed.data.title?.slice(0, 512) ?? null,
+        };
+      }),
+      fan_out_queries: webEvidenceItems(result.fan_out_queries, (entry) => {
+        if (typeof entry !== "string" || entry.length > 2_000) return null;
+        const value = withoutNul(entry);
+        return value.trim() ? { value, title: null } : null;
+      }),
+    };
+  }
+  return answer;
+}
+
+function webEvidenceItems(
+  input: unknown,
+  normalize: (entry: unknown) => Omit<AiWebEvidenceItem, "position"> | null,
+): AiWebEvidenceItem[] | null {
+  if (!Array.isArray(input)) return null;
+  return input.slice(0, 2_000).flatMap((entry, index) => {
+    const item = normalize(entry);
+    return item ? [{ ...item, position: index + 1 }] : [];
+  });
 }
 
 export function normalizeAiAnswer(

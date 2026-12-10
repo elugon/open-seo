@@ -1,3 +1,4 @@
+import { aiEngineIsDiagnosticApi } from "@/shared/ai-visibility";
 import { useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { useForm } from "@tanstack/react-form";
@@ -75,12 +76,12 @@ export function TrackerEditor({
     state.topics[0] ??
     "";
   const trackedEngines = state.engines.filter(
-    (engine) => engine !== "gemini_api",
+    (engine) => !aiEngineIsDiagnosticApi(engine),
   );
   const engines = trackedEngines.length
     ? trackedEngines
     : state.capabilities
-        .filter(({ engine }) => engine !== "gemini_api")
+        .filter(({ engine }) => !aiEngineIsDiagnosticApi(engine))
         .slice(0, 1)
         .map(({ engine }) => engine);
   // A new tracker starts in the project's market when its engines support it.
@@ -94,6 +95,7 @@ export function TrackerEditor({
     engines,
     followupsEnabled: state.tracker?.followupsEnabled ?? false,
     geminiApiEnabled: state.tracker?.geminiApiEnabled ?? false,
+    openaiApiEnabled: state.tracker?.openaiApiEnabled ?? false,
     ...(state.tracker
       ? {
           locationCode: state.tracker.locationCode,
@@ -135,6 +137,10 @@ export function TrackerEditor({
               ...(draft.geminiApiEnabled !==
               Boolean(state.tracker?.geminiApiEnabled)
                 ? { geminiApiEnabled: draft.geminiApiEnabled }
+                : {}),
+              ...(draft.openaiApiEnabled !==
+              Boolean(state.tracker?.openaiApiEnabled)
+                ? { openaiApiEnabled: draft.openaiApiEnabled }
                 : {}),
             }),
         prompts: adding
@@ -198,7 +204,9 @@ export function TrackerEditor({
         {!adding && !review && schedule}
         {!state.providerConfigured && (
           <p className="rounded-lg bg-muted px-4 py-3 text-sm">
-            {state.tracker?.followupsEnabled || state.tracker?.geminiApiEnabled
+            {state.tracker?.followupsEnabled ||
+            state.tracker?.geminiApiEnabled ||
+            state.tracker?.openaiApiEnabled
               ? "A provider needed for this tracker is unavailable. Review your settings for details."
               : "An administrator needs to configure the DataForSEO API key before we can collect data."}
           </p>

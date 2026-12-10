@@ -19,6 +19,8 @@ import { trendSeries, VisibilityTrendChart } from "./VisibilityTrendChart";
 import {
   AiQueryError,
   aiTrendQueryOptions,
+  type aiTrackingSurfaces,
+  type AiTrackingSurface,
   DEFAULT_AI_TREND_DAYS,
 } from "./shared";
 
@@ -51,12 +53,24 @@ function notice(trend: AiTrend, collecting: boolean) {
 export function VisibilityTrend({
   projectId,
   collecting,
+  surfaces,
 }: {
   projectId: string;
   collecting: boolean;
+  surfaces: ReturnType<typeof aiTrackingSurfaces>;
 }) {
   const [days, setDays] = useState(DEFAULT_AI_TREND_DAYS);
-  const query = useQuery(aiTrendQueryOptions(projectId, days));
+  const [surface, setSurface] = useState<AiTrackingSurface>("web");
+  const selectedSurface = surfaces.some(({ value }) => value === surface)
+    ? surface
+    : "web";
+  const query = useQuery(
+    aiTrendQueryOptions(
+      projectId,
+      days,
+      selectedSurface === "web" ? undefined : selectedSurface,
+    ),
+  );
   const trend = query.data;
   const message = trend && notice(trend, collecting);
   // Incomplete collection and a changed scope need attention; missing history does not.
@@ -76,6 +90,14 @@ export function VisibilityTrend({
             }
           />
         </div>
+        {surfaces.length > 1 && (
+          <SegmentedToggle
+            showLabels
+            items={surfaces}
+            value={selectedSurface}
+            onChange={setSurface}
+          />
+        )}
         {query.isError && (
           <AiQueryError
             error={query.error}

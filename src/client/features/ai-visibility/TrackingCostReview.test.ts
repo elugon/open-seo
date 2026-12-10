@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import type { AiCostEstimate, AiTracker } from "@/shared/ai-visibility";
 import { reviewTrackerCost } from "./FollowupCostDetails";
+import { TrackerSetupReview } from "./TrackerSetupReview";
 import { TrackingCostReview } from "./TrackingCostReview";
 
 vi.mock("@/serverFunctions/ai-visibility", () => ({
@@ -98,6 +99,27 @@ describe("Gemini API reviews", () => {
     expect(review.geminiApi.error).toContain("positive estimate");
   });
 
+  it("requests a separate OpenAI maximum without changing the existing Gemini authorization", () => {
+    const review = reviewTrackerCost(
+      {
+        ...quote,
+        geminiApi: { ...quote.geminiApi, estimatedUsd: 1 },
+        openaiApi: {
+          ...quote.geminiApi,
+          estimatedUsd: 0.75,
+          approvalRequired: true,
+        },
+      },
+      tracker,
+      { openaiApiEnabled: true },
+    );
+
+    expect(review.blocked).toBe(false);
+    expect(review.needsApproval).toBe(true);
+    expect(review.patch.geminiApiMaxCostUsd).toBeUndefined();
+    expect(review.patch.openaiApiMaxCostUsd).toBe(0.75);
+  });
+
   it("blocks an immediate run but prices and permits the web-only schedule", () => {
     function render(mode: "check" | "schedule") {
       const client = new QueryClient({
@@ -142,4 +164,35 @@ describe("Gemini API reviews", () => {
         .text(),
     ).toBe("$0.25");
   });
+});
+
+it("shows both API switch changes without a web explanation change", () => {
+  const page = load(
+    renderToStaticMarkup(
+      createElement(TrackerSetupReview, {
+        review: {
+          patch: { geminiApiEnabled: false, openaiApiEnabled: true },
+          estimate: quote,
+        },
+        tracker,
+        pending: false,
+        error: null,
+        canSchedule: true,
+        scheduling: false,
+        onBack: vi.fn(),
+        onSave: vi.fn(),
+        onSaveAndSchedule: vi.fn(),
+      }),
+    ),
+  );
+
+  const switches = page("dl > div:has(> dt + dd)")
+    .map((_, row) =>
+      [page(row).find("dt").text(), page(row).find("dd").text()].join(" "),
+    )
+    .get();
+  expect(switches).toEqual([
+    "Gemini API · OpenRouter Off",
+    "OpenAI API · OpenRouter On",
+  ]);
 });

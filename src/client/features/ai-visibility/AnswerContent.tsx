@@ -1,3 +1,4 @@
+import { followupCostUsd } from "./FollowupCostDetails";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import ReactMarkdown from "react-markdown";
@@ -26,6 +27,7 @@ import {
   type AiAnswer,
   type AiFollowup,
 } from "@/shared/ai-visibility";
+import { WebEvidenceList } from "./WebEvidenceList";
 import { DomainFavicon } from "./DomainFavicon";
 import {
   AiLoading,
@@ -60,10 +62,16 @@ export function AnswerContent({
         }}
       />
     );
-  return <AnswerEvidence answer={query.data} />;
+  return <AnswerEvidence answer={query.data} projectId={projectId} />;
 }
 
-function AnswerEvidence({ answer }: { answer: AiAnswer }) {
+function AnswerEvidence({
+  answer,
+  projectId,
+}: {
+  answer: AiAnswer;
+  projectId: string;
+}) {
   const [view, setView] = useState("answer");
   const citations = answer.sources;
   const answered = answer.observation.answerStatus === "answered";
@@ -143,6 +151,30 @@ function AnswerEvidence({ answer }: { answer: AiAnswer }) {
             </p>
           )}
           {answer.followup && <FollowupEvidence followup={answer.followup} />}
+          {answer.webEvidence && (
+            <section
+              aria-label="ChatGPT web search evidence"
+              className="space-y-3 border-t border-border pt-5"
+            >
+              <WebEvidenceList
+                projectId={projectId}
+                observationId={answer.observation.id}
+                kind="search_results"
+                status={answer.webEvidence.search_results.status}
+              />
+              <WebEvidenceList
+                projectId={projectId}
+                observationId={answer.observation.id}
+                kind="fan_out_queries"
+                status={answer.webEvidence.fan_out_queries.status}
+              />
+            </section>
+          )}
+          {answer.followupUnavailableReason && (
+            <p className="text-xs text-muted-foreground">
+              {answer.followupUnavailableReason}
+            </p>
+          )}
         </article>
         <aside
           className={`min-w-0 bg-muted/20 p-4 lg:block lg:border-l border-border ${view === "answer" ? "hidden" : ""}`}
@@ -309,6 +341,25 @@ function FollowupEvidence({ followup }: { followup: AiFollowup }) {
             </dl>
           )}
         </div>
+      )}
+      {!!followup.turns?.length && (
+        <dl className="grid gap-1 text-xs text-muted-foreground">
+          {followup.turns.map((turn) => (
+            <div key={turn.step}>
+              <dt className="inline font-medium">
+                {turn.step === 1 ? "Initial turn" : "Follow-up turn"}
+              </dt>{" "}
+              <dd className="inline">
+                {turn.chargeUsd == null
+                  ? `Charge ${turn.status === "pending" ? "pending" : "unconfirmed"}`
+                  : followupCostUsd(turn.chargeUsd)}
+                {turn.nativeSearchUsed === true && " · Native search used"}
+                {turn.observedSearchCountry &&
+                  ` · Search location: ${turn.observedSearchCountry}`}
+              </dd>
+            </div>
+          ))}
+        </dl>
       )}
       <blockquote className="whitespace-pre-wrap border-l-2 pl-3 font-medium border-border">
         {followup.prompt}

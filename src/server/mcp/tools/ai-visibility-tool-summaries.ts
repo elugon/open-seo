@@ -14,27 +14,48 @@ export function followupProgress(run: z.infer<typeof aiRunOutput>) {
     turns && turns.expected > 0
       ? ` Follow-up turns: ${turns.completed}/${turns.expected} complete, ${turns.failed} failed, ${turns.unavailable} unavailable, ${turns.unconfirmed} unconfirmed, ${turns.pending} pending.`
       : "";
-  if (!run.geminiApi) return followup;
-  const { completed, expected, verifiedExplanations } = run.geminiApi;
-  const usage = run.usage?.find((row) => row.provider === "openrouter");
-  const charge = usage?.confirmedChargeUsd;
+  const apis = [
+    { engine: "gemini_api", label: "Gemini API", progress: run.geminiApi },
+    { engine: "openai_api", label: "OpenAI API", progress: run.openaiApi },
+  ];
+  const web =
+    run.web && apis.some(({ progress }) => progress)
+      ? ` Web tracking: ${run.web.completed}/${run.web.expected} answers.`
+      : "";
   return (
     followup +
-    ` Gemini API: ${completed}/${expected} initial answers, ${verifiedExplanations} verified explanations.` +
-    (usage?.estimatedUsd
-      ? ` OpenRouter estimate: $${usage.estimatedUsd.toFixed(6)}.`
-      : "") +
-    (usage == null
-      ? ""
-      : charge == null
-        ? " OpenRouter charge is not confirmed."
-        : ` OpenRouter confirmed charge: $${charge.toFixed(6)}.`)
+    web +
+    apis
+      .map(({ engine, label, progress }) => {
+        if (!progress) return "";
+        const usage = run.usageByEngine?.find((row) => row.engine === engine);
+        const legacy =
+          engine === "gemini_api" && !run.usageByEngine
+            ? run.usage?.find((row) => row.provider === "openrouter")
+            : undefined;
+        const estimate = usage?.estimatedUsd ?? legacy?.estimatedUsd;
+        const charge = usage?.confirmedChargeUsd ?? legacy?.confirmedChargeUsd;
+        const cost =
+          !usage && !legacy
+            ? ""
+            : charge == null
+              ? ` OpenRouter charge is not confirmed.${usage?.confirmedSubtotalUsd ? ` Confirmed subtotal: $${usage.confirmedSubtotalUsd}.` : ""}`
+              : ` OpenRouter confirmed charge: $${charge}.`;
+        return (
+          ` ${label}: ${progress.completed}/${progress.expected} initial answers, ${progress.verifiedExplanations} verified explanations.` +
+          (estimate ? ` OpenRouter estimate: $${estimate.toFixed(6)}.` : "") +
+          cost
+        );
+      })
+      .join("")
   );
 }
 
 export function recoveryFor(error: AiVisibilityError, tool: string) {
   if (error.runId)
     return `Read get_ai_visibility_run for run ${error.runId}. Do not start another check to poll it.`;
+  if (error.reason === "OPENAI_API_COST_LIMIT_EXCEEDED")
+    return "Call estimate_ai_visibility_cost and review data.openaiApi.estimatedUsd. After approval, save the new openaiApiMaxCostUsd with save_ai_visibility_tracker.";
   if (error.reason === "GEMINI_API_COST_LIMIT_EXCEEDED")
     return "Call estimate_ai_visibility_cost and review data.geminiApi.estimatedUsd. After approval, save the new geminiApiMaxCostUsd with save_ai_visibility_tracker.";
   if (error.reason === "COST_LIMIT_EXCEEDED")

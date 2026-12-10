@@ -18,12 +18,12 @@ import {
   PromptInventory,
   promptHasResults,
 } from "./PromptInventory";
-import { AiQueryError, aiRunResultsQueryOptions } from "./shared";
-
-const SURFACES = [
-  { value: "web", icon: null, label: "Web tracking" },
-  { value: "gemini_api", icon: null, label: "Gemini API" },
-] as const;
+import {
+  AiQueryError,
+  aiRunResultsQueryOptions,
+  aiTrackingSurfaces,
+  type AiTrackingSurface,
+} from "./shared";
 
 const BRANDED_FILTERS = [
   { value: BrandedFilter.All, icon: null, label: "All" },
@@ -56,14 +56,16 @@ export function PromptList({
   const [brandedFilter, setBrandedFilter] = useState<BrandedFilter>(
     BrandedFilter.All,
   );
-  const [surface, setSurface] =
-    useState<(typeof SURFACES)[number]["value"]>("web");
-  const showGeminiApi = Boolean(
-    state.tracker?.geminiApiEnabled || currentRun?.geminiApi,
-  );
-  const geminiApi = showGeminiApi && surface === "gemini_api";
+  const [surface, setSurface] = useState<AiTrackingSurface>("web");
+  const availableSurfaces = aiTrackingSurfaces(state.tracker, currentRun);
+  const selectedSurface = availableSurfaces.some(
+    ({ value }) => value === surface,
+  )
+    ? surface
+    : "web";
+  const apiEngine = selectedSurface === "web" ? undefined : selectedSurface;
   const results = useQuery(
-    aiRunResultsQueryOptions(projectId, currentRun?.id, geminiApi),
+    aiRunResultsQueryOptions(projectId, currentRun?.id, apiEngine),
   );
   const exportMutation = useMutation({
     mutationFn: (format: "json" | "csv") =>
@@ -118,11 +120,11 @@ export function PromptList({
           value={search}
           onChange={(event) => setSearch(event.target.value)}
         />
-        {showGeminiApi && (
+        {availableSurfaces.length > 1 && (
           <SegmentedToggle
             showLabels
-            items={[...SURFACES]}
-            value={surface}
+            items={availableSurfaces}
+            value={selectedSurface}
             onChange={setSurface}
           />
         )}
@@ -157,7 +159,7 @@ export function PromptList({
         topics={state.topics}
         search={search}
         brandedFilter={brandedFilter}
-        engines={geminiApi ? ["gemini_api"] : state.engines}
+        engines={apiEngine ? [apiEngine] : state.engines}
         rows={results.data}
         loading={results.isLoading}
         scheduled={Boolean(state.tracker?.enabled)}

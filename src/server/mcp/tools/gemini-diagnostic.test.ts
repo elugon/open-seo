@@ -1,5 +1,8 @@
 import { beforeEach, expect, it, vi } from "vitest";
-import { geminiDiagnosticTool } from "./gemini-diagnostic";
+import {
+  geminiDiagnosticTool,
+  openRouterDiagnosticTool,
+} from "./gemini-diagnostic";
 import { makeToolContext, textContent } from "./tool-test-support";
 
 const mocks = vi.hoisted(() => ({
@@ -87,6 +90,76 @@ it("refuses an updated estimate above the total approved budget", async () => {
       makeToolContext(),
     ),
   ).rejects.toThrow(/budget/i);
+  expect(mocks.create).not.toHaveBeenCalled();
+});
+
+it("quotes both OpenAI cases without creating a workflow", async () => {
+  mocks.pricing
+    .mockResolvedValueOnce({ pairMaxUsd: 0.03 })
+    .mockResolvedValueOnce({
+      pairMaxUsd: 0.05,
+      searchAllowanceUsd: 0.02,
+    });
+  const result = await openRouterDiagnosticTool.handler(
+    {
+      projectId,
+      requestId,
+      engine: "openai_api",
+      quotePromptId: promptId,
+    },
+    makeToolContext(),
+  );
+  expect(result.structuredContent).toMatchObject({
+    status: "quoted",
+    estimatedCostUsd: 0.08,
+    projectSearchAllowanceUsd: 0.02,
+  });
+  expect(textContent(result)).toContain('"projectSearchAllowanceUsd":0.02');
+  expect(mocks.pricing).toHaveBeenNthCalledWith(
+    1,
+    { apiKey: "fixture" },
+    {
+      engine: "openai_api",
+      nativeSearch: false,
+    },
+  );
+  expect(mocks.pricing).toHaveBeenNthCalledWith(
+    2,
+    { apiKey: "fixture" },
+    {
+      engine: "openai_api",
+    },
+  );
+  expect(mocks.create).not.toHaveBeenCalled();
+});
+
+it("reuses the legacy Gemini workflow identity", async () => {
+  mocks.get.mockResolvedValue({
+    status: async () => ({
+      status: "complete",
+      output: {
+        estimatedCostUsd: 0.06,
+        confirmedCostUsd: 0.01,
+        costComplete: true,
+        cases: [],
+      },
+    }),
+  });
+  await geminiDiagnosticTool.handler(
+    { projectId, requestId },
+    makeToolContext(),
+  );
+  const replay = await openRouterDiagnosticTool.handler(
+    { ...args, engine: "gemini_api" },
+    makeToolContext(),
+  );
+  expect(replay.structuredContent).toMatchObject({
+    status: "failed",
+    message:
+      "This request ID belongs to another Gemini diagnostic mode. Read it with the original tool.",
+  });
+  expect(mocks.get.mock.calls).toHaveLength(2);
+  expect(mocks.get.mock.calls[0]).toEqual(mocks.get.mock.calls[1]);
   expect(mocks.create).not.toHaveBeenCalled();
 });
 

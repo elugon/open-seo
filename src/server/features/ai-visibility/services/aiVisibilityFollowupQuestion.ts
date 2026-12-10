@@ -1,0 +1,13 @@
+export const followupVersion = 1;
+
+export function followupQuestion(
+  language: string,
+  brand: { name: string; domain: string },
+) {
+  const target = JSON.stringify({ brand: brand.name, website: brand.domain });
+  if (language === "es")
+    return `La marca y su web son ${target}. Revisa tu respuesta anterior. ¿Mencionaste la marca y citaste su web? ¿Qué criterios y evidencia explican su presencia o ausencia? Si no sabes el motivo, dilo. Compara hasta dos alternativas de tu respuesta: qué dato verificable y qué página respaldaron cada elección, y qué evidencia equivalente te serviría sobre la marca. ¿Qué información faltaría en su web y en qué página? ¿Ayudaría una comparativa propia, con quién y con qué criterios? ¿Qué fuente de terceros respaldaría qué afirmación, o bastaría una fuente oficial? Separa las URLs que utilizaste antes, las consultadas ahora y las solo sugeridas. Si no revisaste una página, dilo. Prioriza hasta tres cambios concretos con su evidencia y cómo comprobarlos.`;
+  if (language === "de")
+    return `Marke und Website: ${target}. Prüfe deine vorige Antwort. Hast du die Marke erwähnt und ihre Website zitiert? Welche Kriterien und Belege erklären ihre Aufnahme oder Auslassung? Sage, wenn du den Grund nicht kennst. Vergleiche bis zu zwei deiner Empfehlungen: Welche überprüfbare Angabe und Seite stützten die Auswahl und welche gleichwertigen Belege wären für diese Marke hilfreich? Welche Information fehlt auf welcher Seite der Website? Wäre eine eigene Vergleichsseite hilfreich, mit wem und nach welchen Kriterien? Welche Drittquelle würde welche Aussage stützen, oder reicht eine offizielle Quelle? Trenne zuvor genutzte, neu aufgerufene und nur vorgeschlagene URLs. Sage, wenn du eine Seite nicht geprüft hast. Priorisiere bis zu drei konkrete Änderungen mit Belegen und einer Prüfmöglichkeit.`;
+  return `The brand and its website are ${target}. Review your previous answer. Did you mention the brand and cite its site? What criteria and evidence explain its inclusion or omission? Say if you cannot determine why. Compare up to two alternatives you recommended: what verifiable fact and page supported each choice, and what equivalent evidence would help for this brand? What information would you need on its website and on which page? Would a comparison page help, against whom and by what criteria? Which third-party source would support which claim, or would an official source suffice? Separate URLs used before, checked now, and merely suggested. Say if you did not check a page. Prioritize up to three concrete changes, the evidence for each, and how to verify it.`;
+}

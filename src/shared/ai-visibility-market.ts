@@ -7,6 +7,10 @@ import { supportsWebSearchCountry } from "@/shared/prompt-search-countries";
 
 import type { AiEngine, AiModelApiEngine } from "./ai-visibility";
 
+const diagnosticUnsupportedLocations = LOCATION_OPTIONS.filter(
+  ({ code }) => getIsoCountryCode(code).toUpperCase() !== "ES",
+).map(({ code }) => code);
+
 /**
  * Countries from the shared market list that DataForSEO cannot collect for an
  * engine. Keep in sync with each engine's DataForSEO locations endpoint.
@@ -17,9 +21,8 @@ export const AI_UNSUPPORTED_LOCATIONS: Record<AiEngine, readonly number[]> = {
     2574, 2580, 2612, 2772, 2831, 2832, 2833, 2862,
   ],
   gemini: [],
-  gemini_api: LOCATION_OPTIONS.filter(
-    ({ code }) => getIsoCountryCode(code).toUpperCase() !== "ES",
-  ).map(({ code }) => code),
+  gemini_api: diagnosticUnsupportedLocations,
+  openai_api: diagnosticUnsupportedLocations,
   google_ai_overview: [],
   // AI Mode has no locations endpoint of its own. Every country and language
   // in the shared market list had returned an answer by 2026-11-13.

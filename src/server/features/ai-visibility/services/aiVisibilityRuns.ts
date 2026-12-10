@@ -1,17 +1,20 @@
 import {
   aiCostForAnswers,
   quoteAiCheck,
-  requireFollowupQuote,
   requireGeminiApiQuote,
 } from "./aiVisibilityCost";
 import {
   followupQuestion,
   followupVersion,
-  supportsFollowup,
 } from "./aiVisibilityFollowupConfig";
 import { expireAiConversations } from "./aiVisibilityConversations";
 import { getRunConversationCosts } from "./aiVisibilityConversationReads";
-import { usdMicros } from "@/shared/ai-visibility";
+import {
+  aiEngineIsDiagnosticApi,
+  AI_ENGINE_LABELS,
+  usdMicros,
+  type DiagnosticApiEngine,
+} from "@/shared/ai-visibility";
 import type { aiFollowups, aiObservations } from "@/db/schema";
 import { env } from "cloudflare:workers";
 import {
@@ -88,6 +91,22 @@ export async function reconcileAiRun(run: RunRow): Promise<RunRow> {
   return (await repo.getRunInternal(run.id)) ?? run;
 }
 
+/** Keeps DataForSEO collection within the retired web tracking approval. */
+export function requireLegacyWebCost(
+  tracker: ConfigurationRows["tracker"],
+  costUsd: number,
+) {
+  if (
+    tracker.followupsEnabled &&
+    (tracker.followupsMaxCostMicros === null ||
+      usdMicros(costUsd) > tracker.followupsMaxCostMicros)
+  )
+    throw new AiVisibilityError(
+      "COST_LIMIT_EXCEEDED",
+      "Review the new DataForSEO estimate and turn off retired web conversations before scheduling this tracker.",
+    );
+}
+
 /** Admits legacy collection and the independently capped Gemini addition. */
 async function admitRun(
   config: ConfigurationRows,
@@ -97,37 +116,37 @@ async function admitRun(
 ) {
   const { tracker } = config;
   const quote =
-    tracker.followupsEnabled || tracker.geminiApiEnabled
+    tracker.followupsEnabled ||
+    tracker.geminiApiEnabled ||
+    tracker.openaiApiEnabled
       ? await quoteAiCheck(config, promptIds)
       : null;
-  if (quote && tracker.followupsEnabled) {
-    const cap =
-      trigger === "manual" && manualCapUsd !== undefined
-        ? usdMicros(manualCapUsd)
-        : tracker.followupsMaxCostMicros;
+  const skipReasons = new Map<DiagnosticApiEngine, string>();
+  if (quote && trigger !== "manual") {
     try {
-      requireFollowupQuote(
-        quote,
-        cap,
-        trigger === "manual" ? "manual" : "scheduled",
+      requireLegacyWebCost(
+        tracker,
+        quote.legacy[trigger === "scheduled" ? "scheduled" : "manual"].costUsd,
       );
     } catch (error) {
-      if (trigger !== "manual" && error instanceof AiVisibilityError)
-        await repo.updateTracker(tracker.id, {
-          lastSkipReason: error.reason,
-        });
+      if (error instanceof AiVisibilityError)
+        await repo.updateTracker(tracker.id, { lastSkipReason: error.reason });
       throw error;
     }
   }
-  const gemini = quote?.geminiApi;
-  let geminiSkipReason: string | null = null;
-  if (quote && gemini) {
-    try {
-      requireGeminiApiQuote(quote, tracker.geminiApiMaxCostMicros);
-    } catch (error) {
-      if (trigger === "manual" || !(error instanceof AiVisibilityError))
-        throw error;
-      geminiSkipReason = error.message;
+  if (quote) {
+    for (const [engine, api, cap] of [
+      ["gemini_api", quote.geminiApi, tracker.geminiApiMaxCostMicros],
+      ["openai_api", quote.openaiApi, tracker.openaiApiMaxCostMicros],
+    ] as const) {
+      if (!api) continue;
+      try {
+        requireGeminiApiQuote(quote, cap, engine);
+      } catch (error) {
+        if (trigger === "manual" || !(error instanceof AiVisibilityError))
+          throw error;
+        skipReasons.set(engine, error.message);
+      }
     }
     if (
       trigger === "manual" &&
@@ -136,7 +155,7 @@ async function admitRun(
     )
       throw new AiVisibilityError(
         "COST_LIMIT_EXCEEDED",
-        "Review the updated total estimate for web tracking and Gemini API before collecting.",
+        "Review the updated total estimate for web tracking and API conversations before collecting.",
       );
   }
   if (
@@ -148,7 +167,7 @@ async function admitRun(
       "PROVIDER_NOT_CONFIGURED",
       "An operator must configure DATAFORSEO_API_KEY before collection. Your saved tracker remains available.",
     );
-  return { quote, gemini, geminiSkipReason };
+  return { quote, skipReasons };
 }
 
 export async function startRun(
@@ -175,7 +194,7 @@ export async function startRun(
       "NO_ACTIVE_PROMPTS",
       "Add or unpause prompts before starting a check.",
     );
-  const { quote, gemini, geminiSkipReason } = await admitRun(
+  const { quote, skipReasons } = await admitRun(
     config,
     trigger,
     promptIds,
@@ -186,7 +205,7 @@ export async function startRun(
   if (await isHostedServerAuthMode()) {
     const required = aiCostForAnswers(
       scope.prompts.flatMap(() =>
-        scope.engines.filter((engine) => engine !== "gemini_api"),
+        scope.engines.filter((engine) => !aiEngineIsDiagnosticApi(engine)),
       ),
       true,
       trigger === "scheduled" ? "queued" : "live",
@@ -220,10 +239,15 @@ export async function startRun(
       for (const engine of scope.engines) {
         const observationId = crypto.randomUUID();
         const branded = aiPromptIsBranded(prompt.text, own);
-        if (engine === "gemini_api") {
+        if (aiEngineIsDiagnosticApi(engine)) {
+          const quoteForEngine =
+            engine === "gemini_api" ? quote?.geminiApi : quote?.openaiApi;
           const unavailable =
-            geminiSkipReason ??
-            (gemini?.ready ? null : "Gemini API was unavailable.");
+            skipReasons.get(engine) ??
+            (quoteForEngine?.ready
+              ? null
+              : `${AI_ENGINE_LABELS[engine]} was unavailable.`);
+          const pricing = JSON.stringify(quoteForEngine?.pricing);
           observations.push({
             id: observationId,
             runId: id,
@@ -239,33 +263,22 @@ export async function startRun(
             version: followupVersion,
             brandName: own.name,
             brandDomain: own.domain,
-            priceMicros: gemini?.pairMicros ?? 0,
+            priceMicros: quoteForEngine?.pairMicros ?? 0,
             ...(unavailable
               ? { status: "unavailable", error: unavailable }
-              : { geminiApiPricingJson: JSON.stringify(gemini?.pricing) }),
+              : engine === "gemini_api"
+                ? { geminiApiPricingJson: pricing }
+                : { openaiApiPricingJson: pricing }),
           });
           continue;
         }
-        const offer = supportsFollowup(engine)
-          ? quote?.providers.get(engine)
-          : undefined;
         observations.push({
           id: observationId,
           runId: id,
           promptId: prompt.id,
           engine,
           branded,
-          ...(offer ? { methodology: offer.provider } : {}),
         });
-        if (offer)
-          followups.push({
-            observationId,
-            prompt: followupQuestion(config.tracker.languageCode, own),
-            version: followupVersion,
-            brandName: own.name,
-            brandDomain: own.domain,
-            priceMicros: offer.priceMicros,
-          });
       }
     }
     try {
@@ -331,7 +344,7 @@ export async function runCheck(
   billing: BillingCustomerContext,
 ): Promise<AiRun> {
   const config = await requireConfiguration(input.projectId);
-  if (config.tracker.followupsEnabled || config.tracker.geminiApiEnabled)
+  if (config.tracker.openaiApiEnabled || config.tracker.geminiApiEnabled)
     return startRun(
       config,
       "manual",

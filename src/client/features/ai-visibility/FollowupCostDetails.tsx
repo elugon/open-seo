@@ -1,4 +1,9 @@
-import type { AiCostEstimate, AiTracker } from "@/shared/ai-visibility";
+import {
+  AI_ENGINE_LABELS,
+  type AiCostEstimate,
+  type AiTracker,
+  type DiagnosticApiEngine,
+} from "@/shared/ai-visibility";
 import {
   aiTrackerPatchSchema,
   type AiTrackerPatch,
@@ -13,12 +18,16 @@ function followupCostApproval(
   const enabled = patch.followupsEnabled ?? tracker?.followupsEnabled ?? false;
   if (!enabled) return { blocked: false, approvedMax: undefined, error: null };
 
-  if ((estimate.geminiApi?.legacyReady ?? estimate.followupsReady) !== true)
+  if (
+    ((estimate.geminiApi ?? estimate.openaiApi)?.legacyReady ??
+      estimate.followupsReady) !== true
+  )
     return { blocked: true, approvedMax: undefined, error: null };
 
   const currentMax = tracker?.followupsMaxCostUsd ?? 0;
   const scheduledCost =
-    estimate.geminiApi?.legacyScheduledUsd ?? estimate.costUsd;
+    (estimate.geminiApi ?? estimate.openaiApi)?.legacyScheduledUsd ??
+    estimate.costUsd;
   const approvedMax = scheduledCost > currentMax ? scheduledCost : undefined;
   if (currentMax === 0 && !approvedMax)
     return {
@@ -42,15 +51,20 @@ function followupCostApproval(
   };
 }
 
-function geminiApiCostApproval(
+function apiCostApproval(
+  engine: DiagnosticApiEngine,
   estimate: AiCostEstimate,
   tracker: AiTracker | null,
   patch: AiTrackerPatch,
 ) {
-  const enabled = patch.geminiApiEnabled ?? tracker?.geminiApiEnabled ?? false;
+  const isGemini = engine === "gemini_api";
+  const configField = isGemini ? "geminiApiEnabled" : "openaiApiEnabled";
+  const maxField = isGemini ? "geminiApiMaxCostUsd" : "openaiApiMaxCostUsd";
+  const enabled = patch[configField] ?? tracker?.[configField] ?? false;
+  const label = AI_ENGINE_LABELS[engine];
   if (!enabled) return { blocked: false, approvedMax: undefined, error: null };
 
-  const pilot = estimate.geminiApi;
+  const pilot = isGemini ? estimate.geminiApi : estimate.openaiApi;
   if (pilot && !pilot.ready)
     return {
       blocked: pilot.approvalRequired !== false,
@@ -62,8 +76,8 @@ function geminiApiCostApproval(
     amount === 0 &&
     pilot?.observations === 0 &&
     pilot.approvalRequired === false &&
-    tracker?.geminiApiEnabled &&
-    (tracker.geminiApiMaxCostUsd ?? 0) > 0
+    tracker?.[configField] &&
+    (tracker[maxField] ?? 0) > 0
   )
     return { blocked: false, approvedMax: undefined, error: null };
 
@@ -71,21 +85,21 @@ function geminiApiCostApproval(
     return {
       blocked: true,
       approvedMax: undefined,
-      error: "A positive estimate is required for Gemini API.",
+      error: `A positive estimate is required for ${label}.`,
     };
 
   const approvedMax =
-    amount > (tracker?.geminiApiMaxCostUsd ?? 0) ? amount : undefined;
+    (pilot?.approvalRequired ?? false) || amount > (tracker?.[maxField] ?? 0)
+      ? amount
+      : undefined;
   const validCap =
-    aiTrackerPatchSchema.shape.geminiApiMaxCostUsd.safeParse(
-      approvedMax,
-    ).success;
+    aiTrackerPatchSchema.shape[maxField].safeParse(approvedMax).success;
   return {
     blocked: !validCap,
     approvedMax,
     error: validCap
       ? null
-      : "The Gemini API estimate exceeds the allowed maximum per scheduled check.",
+      : `The ${label} estimate exceeds the allowed maximum per scheduled check.`,
   };
 }
 
@@ -95,17 +109,22 @@ export function reviewTrackerCost(
   patch: AiTrackerPatch,
 ) {
   const followup = followupCostApproval(estimate, tracker, patch);
-  const geminiApi = geminiApiCostApproval(estimate, tracker, patch);
+  const geminiApi = apiCostApproval("gemini_api", estimate, tracker, patch);
+  const openaiApi = apiCostApproval("openai_api", estimate, tracker, patch);
   return {
     followup,
     geminiApi,
-    blocked: followup.blocked || geminiApi.blocked,
+    openaiApi,
+    blocked: followup.blocked || geminiApi.blocked || openaiApi.blocked,
     needsApproval:
-      followup.approvedMax !== undefined || geminiApi.approvedMax !== undefined,
+      followup.approvedMax !== undefined ||
+      geminiApi.approvedMax !== undefined ||
+      openaiApi.approvedMax !== undefined,
     patch: {
       ...patch,
       followupsMaxCostUsd: followup.approvedMax ?? patch.followupsMaxCostUsd,
       geminiApiMaxCostUsd: geminiApi.approvedMax ?? patch.geminiApiMaxCostUsd,
+      openaiApiMaxCostUsd: openaiApi.approvedMax ?? patch.openaiApiMaxCostUsd,
     },
   };
 }
@@ -126,7 +145,7 @@ export function followupCostUsd(amount: number) {
   return new Intl.NumberFormat("en-US", {
     style: "currency",
     currency: "USD",
-    maximumFractionDigits: 6,
+    maximumFractionDigits: 12,
   }).format(amount);
 }
 
@@ -137,53 +156,64 @@ export function FollowupCostDetails({
   estimate: AiCostEstimate;
   manual?: boolean;
 }) {
-  const pilot = estimate.geminiApi;
+  const webQuote = estimate.geminiApi ?? estimate.openaiApi;
   return (
     <>
       <WebFollowupCostDetails estimate={estimate} manual={manual} />
-      {pilot?.legacyReady && (
+      {webQuote?.legacyReady && (
         <p className="text-sm text-muted-foreground">
           Web tracking estimate{" "}
           <strong>
             {followupCostUsd(
-              manual ? pilot.legacyManualUsd : pilot.legacyScheduledUsd,
+              manual ? webQuote.legacyManualUsd : webQuote.legacyScheduledUsd,
             )}
           </strong>
         </p>
       )}
-      {pilot && (
-        <div className="space-y-2 rounded-lg border border-border p-3 text-sm">
-          <h3 className="font-medium">Gemini API · OpenRouter</h3>
-          {!pilot.ready || pilot.estimatedUsd == null ? (
-            <p className="text-muted-foreground">
-              {pilot.reason ?? "A cost estimate is unavailable."}
-            </p>
-          ) : (
-            <>
-              <p>
-                {pilot.observations}{" "}
-                {pilot.observations === 1 ? "prompt" : "prompts"} ·{" "}
-                <strong>{followupCostUsd(pilot.estimatedUsd)}</strong>{" "}
-                estimated.
-              </p>
-              <p className="text-xs text-muted-foreground">
-                {pilot.pairUsd != null && (
-                  <>
-                    {followupCostUsd(pilot.pairUsd)} per two-turn
-                    conversation.{" "}
-                  </>
-                )}
-                {pilot.searchUsd != null && (
-                  <>
-                    Search allowance: {followupCostUsd(pilot.searchUsd)}. Google
-                    can run additional searches, which may increase the actual
-                    charge.
-                  </>
-                )}
-              </p>
-            </>
-          )}
-        </div>
+      {(
+        [
+          { engine: "gemini_api", quote: estimate.geminiApi },
+          { engine: "openai_api", quote: estimate.openaiApi },
+        ] as const
+      ).map(
+        ({ engine, quote: pilot }) =>
+          pilot && (
+            <div
+              key={engine}
+              className="space-y-2 rounded-lg border border-border p-3 text-sm"
+            >
+              <h3 className="font-medium">{AI_ENGINE_LABELS[engine]}</h3>
+              {!pilot.ready || pilot.estimatedUsd == null ? (
+                <p className="text-muted-foreground">
+                  {pilot.reason ?? "A cost estimate is unavailable."}
+                </p>
+              ) : (
+                <>
+                  <p>
+                    {pilot.observations}{" "}
+                    {pilot.observations === 1 ? "prompt" : "prompts"} ·{" "}
+                    <strong>{followupCostUsd(pilot.estimatedUsd)}</strong>{" "}
+                    estimated.
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    {pilot.pairUsd != null && (
+                      <>
+                        {followupCostUsd(pilot.pairUsd)} per two-turn
+                        conversation.{" "}
+                      </>
+                    )}
+                    {pilot.searchUsd != null && (
+                      <>
+                        Search allowance: {followupCostUsd(pilot.searchUsd)}.
+                        The provider may run additional searches and increase
+                        the actual charge.
+                      </>
+                    )}
+                  </p>
+                </>
+              )}
+            </div>
+          ),
       )}
     </>
   );
@@ -196,7 +226,10 @@ function WebFollowupCostDetails({
   estimate: AiCostEstimate;
   manual: boolean;
 }) {
-  if ((estimate.geminiApi?.legacyReady ?? estimate.followupsReady) === false) {
+  if (
+    ((estimate.geminiApi ?? estimate.openaiApi)?.legacyReady ??
+      estimate.followupsReady) === false
+  ) {
     return (
       <ul className="space-y-1 rounded-lg bg-muted/60 p-3 text-sm text-muted-foreground">
         {estimate.warnings.map((warning) => (
@@ -254,17 +287,18 @@ export function TrackerCapReview({
   return (
     <>
       <FollowupCapReview approval={approval.followup} />
-      <FollowupCapReview approval={approval.geminiApi} geminiApi />
+      <FollowupCapReview approval={approval.geminiApi} engine="gemini_api" />
+      <FollowupCapReview approval={approval.openaiApi} engine="openai_api" />
     </>
   );
 }
 
 function FollowupCapReview({
   approval,
-  geminiApi = false,
+  engine,
 }: {
   approval: ReturnType<typeof followupCostApproval>;
-  geminiApi?: boolean;
+  engine?: DiagnosticApiEngine;
 }) {
   if (approval.error)
     return <p className="text-sm text-muted-foreground">{approval.error}</p>;
@@ -273,10 +307,10 @@ function FollowupCapReview({
   return (
     <p className="rounded-lg bg-muted/60 p-3 text-sm">
       Saving sets the maximum estimated cost{" "}
-      {geminiApi ? "for Gemini API " : ""}per scheduled check to{" "}
+      {engine ? `for ${AI_ENGINE_LABELS[engine]} ` : ""}per scheduled check to{" "}
       <strong>{followupCostUsd(approval.approvedMax)} USD</strong>.{" "}
-      {geminiApi
-        ? "Gemini API is skipped if its estimate exceeds this amount."
+      {engine
+        ? `${AI_ENGINE_LABELS[engine]} is skipped if its estimate exceeds this amount.`
         : "A check is skipped if its estimate exceeds this amount."}{" "}
       Provider charges can vary.
     </p>

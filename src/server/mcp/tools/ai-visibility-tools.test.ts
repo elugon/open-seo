@@ -197,6 +197,45 @@ describe("AI visibility assistant tools", () => {
       ).success,
     ).toBe(true);
   });
+  it("shows a known OpenAI charge subtotal while another turn is pending", async () => {
+    const usage = {
+      engine: "openai_api",
+      provider: "openrouter",
+      estimatedUsd: 0.02,
+      confirmedSubtotalUsd: 0.00571875,
+      confirmedChargeUsd: null,
+      unknownOperations: 1,
+      confirmedUnits: 1,
+      turns: [],
+    };
+    mocks.service.getRun.mockResolvedValueOnce({
+      ...run,
+      web: { expected: 3, completed: 2, failed: 0, pending: 1 },
+      openaiApi: {
+        expected: 1,
+        completed: 1,
+        failed: 0,
+        pending: 0,
+        verifiedExplanations: 0,
+      },
+      usageByEngine: [usage],
+    });
+
+    const result = await definitions.getAiVisibilityRunTool.handler(
+      { projectId, runId },
+      context,
+    );
+
+    expect(result.structuredContent).toMatchObject({
+      data: { usageByEngine: [usage] },
+    });
+    expect(JSON.parse(textContent(result).split("\n").at(-1)!)).toMatchObject({
+      data: { usageByEngine: [usage] },
+    });
+    expect(textContent(result)).toContain("Web tracking: 2/3");
+    expect(textContent(result)).toContain("OpenAI API: 1/1");
+    expect(textContent(result)).toContain("Confirmed subtotal: $0.00571875");
+  });
   it("forwards the paid check's scope, approved cost and authorized billing", async () => {
     const args = { projectId, maxCostUsd: 0.01, promptIds: [runId] };
     await definitions.runAiVisibilityCheckTool.handler(args, context);

@@ -1,0 +1,105 @@
+import { useState } from "react";
+import { useInfiniteQuery } from "@tanstack/react-query";
+import { SafeExternalLink } from "@/client/components/SafeExternalLink";
+import { Button } from "@/client/components/ui/button";
+import { getAiVisibilityAnswer } from "@/serverFunctions/ai-visibility";
+import type {
+  AiWebEvidenceKind,
+  AiWebEvidenceStatus,
+} from "@/shared/ai-visibility";
+import { AiLoading, AiQueryError, aiVisibilityKey } from "./shared";
+
+export function WebEvidenceList({
+  projectId,
+  observationId,
+  kind,
+  status,
+}: {
+  projectId: string;
+  observationId: string;
+  kind: AiWebEvidenceKind;
+  status: AiWebEvidenceStatus;
+}) {
+  const [open, setOpen] = useState(false);
+  const query = useInfiniteQuery({
+    queryKey: [...aiVisibilityKey(projectId), "answer", observationId, kind],
+    queryFn: ({ pageParam }) =>
+      getAiVisibilityAnswer({
+        data: {
+          projectId,
+          observationId,
+          evidence: kind,
+          cursor: pageParam || undefined,
+        },
+      }),
+    initialPageParam: "",
+    getNextPageParam: (page) => page.nextCursor ?? undefined,
+    enabled: open && status === "provided",
+  });
+  const items =
+    query.data?.pages.flatMap((page) => page.webEvidence?.[kind].items ?? []) ??
+    [];
+  return (
+    <details onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary className="cursor-pointer font-medium">
+        {kind === "search_results"
+          ? "Pages retrieved by ChatGPT"
+          : "Derived search queries"}
+      </summary>
+      <div className="space-y-2 py-2 text-muted-foreground">
+        {kind === "search_results" && (
+          <p className="text-xs">
+            Retrieved pages can include results ChatGPT did not cite.
+          </p>
+        )}
+        {status === "not_collected" && (
+          <p>No search evidence was collected for this observation.</p>
+        )}
+        {status === "absent" && <p>DataForSEO did not return this evidence.</p>}
+        {status === "provided" && (
+          <>
+            {query.isPending && open && <AiLoading />}
+            {query.isError && (
+              <AiQueryError
+                error={query.error}
+                retry={() => {
+                  void query.refetch();
+                }}
+              />
+            )}
+            {query.isSuccess && !items.length && (
+              <p>No entries were recorded.</p>
+            )}
+            <ol className="list-decimal space-y-1 break-words pl-5">
+              {items.map(({ position, value, title }) => (
+                <li key={position} value={position}>
+                  {kind === "search_results" ? (
+                    <SafeExternalLink
+                      url={value}
+                      label={title || value}
+                      className="inline-flex items-start gap-1 break-all hover:text-primary hover:underline"
+                    />
+                  ) : (
+                    value
+                  )}
+                </li>
+              ))}
+            </ol>
+            {query.hasNextPage && (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={query.isFetchingNextPage}
+                onClick={() => {
+                  void query.fetchNextPage();
+                }}
+              >
+                Load more
+              </Button>
+            )}
+          </>
+        )}
+      </div>
+    </details>
+  );
+}

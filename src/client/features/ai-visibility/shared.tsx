@@ -1,3 +1,7 @@
+import {
+  AI_ENGINE_LABELS,
+  type DiagnosticApiEngine,
+} from "@/shared/ai-visibility";
 import { useEffect, useRef } from "react";
 import { Link } from "@tanstack/react-router";
 import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -76,23 +80,61 @@ type AiTrendDays = 7 | 28 | 90;
 /** Long enough to show a trend on a weekly schedule. */
 export const DEFAULT_AI_TREND_DAYS: AiTrendDays = 28;
 
-export const aiTrendQueryOptions = (projectId: string, days: AiTrendDays) =>
+export type AiTrackingSurface = "web" | DiagnosticApiEngine;
+
+export function aiTrackingSurfaces(
+  tracker: AiTrackerState["tracker"],
+  run: AiRun | null,
+  history: AiRun[] = [],
+) {
+  const surfaces: { value: AiTrackingSurface; icon: null; label: string }[] = [
+    { value: "web", icon: null, label: "Web tracking" },
+  ];
+  if (
+    tracker?.geminiApiEnabled ||
+    run?.geminiApi ||
+    history.some((item) => item.geminiApi)
+  )
+    surfaces.push({ value: "gemini_api", icon: null, label: "Gemini API" });
+  if (
+    tracker?.openaiApiEnabled ||
+    run?.openaiApi ||
+    history.some((item) => item.openaiApi)
+  )
+    surfaces.push({ value: "openai_api", icon: null, label: "OpenAI API" });
+  return surfaces;
+}
+
+export const aiTrendQueryOptions = (
+  projectId: string,
+  days: AiTrendDays,
+  engine?: DiagnosticApiEngine,
+) =>
   queryOptions({
-    queryKey: [...aiVisibilityKey(projectId), "results", "trend", days],
-    queryFn: () => getAiVisibilityTrend({ data: { projectId, days } }),
+    queryKey: [
+      ...aiVisibilityKey(projectId),
+      "results",
+      "trend",
+      days,
+      engine ?? "web",
+    ],
+    queryFn: () =>
+      getAiVisibilityTrend({
+        data: { projectId, days, engines: engine ? [engine] : undefined },
+      }),
   });
 
 /** Every answer in a run, so each prompt can show its per-engine result. */
 export const aiRunResultsQueryOptions = (
   projectId: string,
   runId: string | undefined,
-  geminiApi = false,
+  apiEngine?: DiagnosticApiEngine,
 ) =>
   queryOptions({
     queryKey: [
       ...aiVisibilityKey(projectId),
       "results",
-      geminiApi ? "gemini-api" : "all",
+      apiEngine ?? "all",
       runId,
     ],
     queryFn: async () => {
@@ -101,7 +143,7 @@ export const aiRunResultsQueryOptions = (
           projectId,
           runId,
           branded: "all",
-          engines: geminiApi ? ["gemini_api"] : undefined,
+          engines: apiEngine ? [apiEngine] : undefined,
         },
       });
       return result.rows;
@@ -261,7 +303,12 @@ export function AiRunStatus({ run }: { run: AiRun }) {
         <span>
           {run.completed} of {run.expected} answers collected
         </span>
-        {run.geminiApi && <GeminiApiRunProgress progress={run.geminiApi} />}
+        {run.geminiApi && (
+          <ApiRunProgress engine="gemini_api" progress={run.geminiApi} />
+        )}
+        {run.openaiApi && (
+          <ApiRunProgress engine="openai_api" progress={run.openaiApi} />
+        )}
         {run.pending > 0 && <span>{run.pending} pending</span>}
         {run.failed > 0 && (
           <span className="text-destructive">{run.failed} failed</span>
@@ -274,15 +321,17 @@ export function AiRunStatus({ run }: { run: AiRun }) {
   );
 }
 
-export function GeminiApiRunProgress({
+export function ApiRunProgress({
+  engine,
   progress,
 }: {
+  engine: DiagnosticApiEngine;
   progress: NonNullable<AiRun["geminiApi"]>;
 }) {
   return (
     <span>
-      Gemini API · {progress.completed} of {progress.expected} answers ·{" "}
-      {progress.verifiedExplanations} verified{" "}
+      {AI_ENGINE_LABELS[engine]} · {progress.completed} of {progress.expected}{" "}
+      answers · {progress.verifiedExplanations} verified{" "}
       {progress.verifiedExplanations === 1 ? "explanation" : "explanations"}
       {progress.pending > 0 && ` · ${progress.pending} pending`}
       {progress.failed > 0 && ` · ${progress.failed} unavailable or failed`}

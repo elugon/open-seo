@@ -1,8 +1,12 @@
 import { Progress } from "@/client/components/ui/progress";
 import { Spinner } from "@/client/components/ui/spinner";
-import type { AiRun, AiTrackerState } from "@/shared/ai-visibility";
+import {
+  AI_ENGINE_LABELS,
+  type AiRun,
+  type AiTrackerState,
+} from "@/shared/ai-visibility";
 import { followupCostUsd, followupProviderLabel } from "./FollowupCostDetails";
-import { GeminiApiRunProgress, aiDate } from "./shared";
+import { ApiRunProgress, aiDate } from "./shared";
 
 /** Progress while a run collects; otherwise when results last updated. */
 export function RunStatusLine({
@@ -61,7 +65,18 @@ export function RunStatusLine({
         aria-atomic="true"
         className="text-xs text-muted-foreground empty:sr-only"
       >
-        {run?.geminiApi && <GeminiApiRunProgress progress={run.geminiApi} />}
+        {run?.web && (run.geminiApi || run.openaiApi) && (
+          <span>
+            Web tracking · {run.web.completed} of {run.web.expected}{" "}
+            answers{" "}
+          </span>
+        )}
+        {run?.geminiApi && (
+          <ApiRunProgress engine="gemini_api" progress={run.geminiApi} />
+        )}
+        {run?.openaiApi && (
+          <ApiRunProgress engine="openai_api" progress={run.openaiApi} />
+        )}
       </p>
       {!!run?.usage?.length && (
         <details className="text-xs text-muted-foreground">
@@ -88,6 +103,26 @@ export function RunStatusLine({
                   usage.estimatedUnits > 0 &&
                   usage.estimatedUsd != null &&
                   ` · ${followupCostUsd(usage.estimatedUsd)} budget estimate`}
+              </li>
+            ))}
+            {run.usageByEngine?.map((usage) => (
+              <li key={usage.engine}>
+                <strong>{AI_ENGINE_LABELS[usage.engine]}</strong> ·{" "}
+                {followupCostUsd(usage.estimatedUsd)} budget estimate ·{" "}
+                {usage.confirmedChargeUsd == null
+                  ? `${followupCostUsd(usage.confirmedSubtotalUsd)} confirmed subtotal, total pending`
+                  : `${followupCostUsd(usage.confirmedChargeUsd)} confirmed charge`}
+                <ul className="ml-3">
+                  {usage.turns.map((turn) => (
+                    <li key={turn.step}>
+                      {turn.step === 1 ? "Initial turn" : "Explanation"} ·{" "}
+                      {turn.confirmedUnits} confirmed ·{" "}
+                      {turn.confirmedChargeUsd == null
+                        ? `${followupCostUsd(turn.confirmedSubtotalUsd)} confirmed subtotal, total pending`
+                        : followupCostUsd(turn.confirmedChargeUsd)}
+                    </li>
+                  ))}
+                </ul>
               </li>
             ))}
           </ul>

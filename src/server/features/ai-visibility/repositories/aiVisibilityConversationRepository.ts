@@ -20,10 +20,21 @@ import {
   aiRuns,
   aiTrackers,
 } from "@/db/schema";
-import type { AiSource } from "@/shared/ai-visibility";
+import type { AiSource, DiagnosticApiEngine } from "@/shared/ai-visibility";
 
 type Operation = typeof aiFollowupOperations.$inferSelect;
 type Followup = typeof aiFollowups.$inferSelect;
+
+const operationUsageColumns = {
+  observationId: aiFollowupOperations.observationId,
+  step: aiFollowupOperations.step,
+  units: aiFollowupOperations.units,
+  chargeMicros: aiFollowupOperations.chargeMicros,
+  chargeUsdExact: aiFollowupOperations.chargeUsdExact,
+  nativeSearchUsed: aiFollowupOperations.nativeSearchUsed,
+  observedSearchCountry: aiFollowupOperations.observedSearchCountry,
+  finalizedAt: aiFollowupOperations.finalizedAt,
+};
 
 async function listStatuses(ids: string[]) {
   const statuses: Pick<
@@ -50,8 +61,9 @@ async function getDetails(ids: string[]) {
     methodology: (typeof aiObservations.$inferSelect)["methodology"];
   })[] = [];
   const sources: (typeof aiFollowupSources.$inferSelect)[] = [];
+  const operations: Pick<Operation, keyof typeof operationUsageColumns>[] = [];
   for (const batch of chunk(ids, 80)) {
-    const [rows, citations] = await Promise.all([
+    const [rows, citations, usage] = await Promise.all([
       db
         .select({ row: aiFollowups, methodology: aiObservations.methodology })
         .from(aiFollowups)
@@ -65,13 +77,19 @@ async function getDetails(ids: string[]) {
         .from(aiFollowupSources)
         .where(inArray(aiFollowupSources.observationId, batch))
         .orderBy(asc(aiFollowupSources.position)),
+      db
+        .select(operationUsageColumns)
+        .from(aiFollowupOperations)
+        .where(inArray(aiFollowupOperations.observationId, batch))
+        .orderBy(asc(aiFollowupOperations.step)),
     ]);
     followups.push(
       ...rows.map(({ row, methodology }) => ({ ...row, methodology })),
     );
     sources.push(...citations);
+    operations.push(...usage);
   }
-  return { followups, sources };
+  return { followups, sources, operations };
 }
 
 async function listForRun(runId: string) {
@@ -124,9 +142,8 @@ async function getOperation(observationId: string, step: number) {
 async function listOperations(runId: string) {
   return db
     .select({
-      observationId: aiFollowupOperations.observationId,
-      units: aiFollowupOperations.units,
-      chargeMicros: aiFollowupOperations.chargeMicros,
+      ...operationUsageColumns,
+      engine: aiObservations.engine,
     })
     .from(aiFollowupOperations)
     .innerJoin(
@@ -145,7 +162,7 @@ async function claimOperation(observationId: string, step: number) {
   return rows.length === 1;
 }
 
-function overdrawnGeminiPairs(runId: string) {
+function overdrawnModelPairs(runId: string, engine: DiagnosticApiEngine) {
   return db
     .select({ id: aiFollowups.observationId })
     .from(aiFollowupOperations)
@@ -155,10 +172,7 @@ function overdrawnGeminiPairs(runId: string) {
     )
     .innerJoin(aiObservations, eq(aiObservations.id, aiFollowups.observationId))
     .where(
-      and(
-        eq(aiObservations.runId, runId),
-        eq(aiObservations.engine, "gemini_api"),
-      ),
+      and(eq(aiObservations.runId, runId), eq(aiObservations.engine, engine)),
     )
     .groupBy(aiFollowups.observationId, aiFollowups.priceMicros)
     .having(
@@ -166,8 +180,11 @@ function overdrawnGeminiPairs(runId: string) {
     );
 }
 
-async function isGeminiBudgetOverdrawn(runId: string) {
-  const [overdrawn] = await overdrawnGeminiPairs(runId).limit(1);
+async function isGeminiBudgetOverdrawn(
+  runId: string,
+  engine: DiagnosticApiEngine = "gemini_api",
+) {
+  const [overdrawn] = await overdrawnModelPairs(runId, engine).limit(1);
   return !!overdrawn;
 }
 
@@ -176,6 +193,7 @@ async function claimGeminiOperation(
   runId: string,
   observationId: string,
   step: number,
+  engine: DiagnosticApiEngine = "gemini_api",
 ) {
   const eligible = db
     .select({
@@ -188,6 +206,11 @@ async function claimGeminiOperation(
       finalizedAt: sql<string | null>`null`.as("finalized_at"),
       units: sql<number | null>`null`.as("units"),
       chargeMicros: sql<number | null>`null`.as("charge_micros"),
+      chargeUsdExact: sql<string | null>`null`.as("charge_usd_exact"),
+      nativeSearchUsed: sql<boolean | null>`null`.as("native_search_used"),
+      observedSearchCountry: sql<string | null>`null`.as(
+        "observed_search_country",
+      ),
     })
     .from(aiFollowups)
     .innerJoin(aiObservations, eq(aiObservations.id, aiFollowups.observationId))
@@ -198,12 +221,17 @@ async function claimGeminiOperation(
         eq(aiFollowups.observationId, observationId),
         eq(aiFollowups.status, "pending"),
         eq(aiObservations.methodology, "openrouter"),
-        eq(aiObservations.engine, "gemini_api"),
+        eq(aiObservations.engine, engine),
         eq(aiObservations.status, step === 1 ? "pending" : "completed"),
         eq(aiRuns.id, runId),
         eq(aiRuns.status, "running"),
-        eq(aiTrackers.geminiApiEnabled, true),
-        notExists(overdrawnGeminiPairs(runId)),
+        eq(
+          engine === "gemini_api"
+            ? aiTrackers.geminiApiEnabled
+            : aiTrackers.openaiApiEnabled,
+          true,
+        ),
+        notExists(overdrawnModelPairs(runId, engine)),
       ),
     );
   const [claimed] = await db
@@ -229,6 +257,27 @@ async function updateOperation(
         isNull(aiFollowupOperations.finalizedAt),
       ),
     );
+}
+
+async function confirmOperationCharge(
+  observationId: string,
+  step: number,
+  receipt: string,
+  charge: Pick<Operation, "chargeMicros" | "chargeUsdExact">,
+) {
+  await db
+    .update(aiFollowupOperations)
+    .set(charge)
+    .where(
+      and(
+        eq(aiFollowupOperations.observationId, observationId),
+        eq(aiFollowupOperations.step, step),
+        eq(aiFollowupOperations.receipt, receipt),
+        isNull(aiFollowupOperations.chargeMicros),
+      ),
+    );
+  const current = await getOperation(observationId, step);
+  return current?.receipt === receipt ? current.chargeMicros : null;
 }
 
 async function saveFollowup(
@@ -327,7 +376,7 @@ async function expireRun(runId: string) {
         .where(
           and(
             eq(aiObservations.runId, runId),
-            eq(aiObservations.engine, "gemini_api"),
+            inArray(aiObservations.engine, ["gemini_api", "openai_api"]),
             eq(aiObservations.status, "pending"),
           ),
         ),
@@ -362,6 +411,7 @@ export const AiVisibilityConversationRepository = {
   claimGeminiOperation,
   isGeminiBudgetOverdrawn,
   updateOperation,
+  confirmOperationCharge,
   saveFollowup,
   expireRun,
 };

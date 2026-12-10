@@ -57,27 +57,12 @@ export function TrackerSetupReview({
             : "Track weekly to collect fresh answers once a week. A tracker that has never run on a schedule also runs its first check now."}
       </p>
       <dl className="grid grid-cols-2 gap-4 rounded-lg border p-4 text-sm border-border">
-        {review.patch.followupsEnabled !== undefined && (
-          <div>
-            <dt className="text-muted-foreground">AI explanations</dt>
-            <dd className="mt-1">
-              {review.patch.followupsEnabled ? "On" : "Off"}
-            </dd>
-          </div>
-        )}
-        {review.patch.geminiApiEnabled !== undefined && (
-          <div>
-            <dt className="text-muted-foreground">Gemini API · OpenRouter</dt>
-            <dd className="mt-1">
-              {review.patch.geminiApiEnabled ? "On" : "Off"}
-            </dd>
-          </div>
-        )}
+        <TrackingSwitchReview patch={review.patch} />
         {review.patch.engines && (
           <div>
-            <dt className="text-muted-foreground">Engines</dt>
-            <dd className="mt-1 flex flex-wrap gap-x-3 gap-y-1">
-              {review.patch.engines?.map((engine) => (
+            <dt className="text-muted-foreground">Web engines</dt>
+            <dd className="mt-1">
+              {review.patch.engines.map((engine) => (
                 <EngineLabel key={engine} engine={engine} />
               ))}
             </dd>
@@ -128,7 +113,9 @@ export function TrackerSetupReview({
           Each run collects <strong>{review.estimate.observations}</strong>{" "}
           {review.estimate.observations === 1 ? "answer" : "answers"} for{" "}
           <strong>
-            {review.estimate.followupCount || review.estimate.geminiApi
+            {review.estimate.followupCount ||
+            review.estimate.geminiApi ||
+            review.estimate.openaiApi
               ? followupCostUsd(review.estimate.costUsd)
               : aiMoney(review.estimate.costUsd)}
           </strong>
@@ -188,5 +175,21 @@ export function TrackerSetupReview({
         )}
       </DialogFooter>
     </div>
+  );
+}
+
+function TrackingSwitchReview({ patch }: { patch: AiTrackerPatch }) {
+  const values = [
+    { label: "AI explanations", enabled: patch.followupsEnabled },
+    { label: "Gemini API · OpenRouter", enabled: patch.geminiApiEnabled },
+    { label: "OpenAI API · OpenRouter", enabled: patch.openaiApiEnabled },
+  ];
+  return values.map(({ label, enabled }) =>
+    enabled === undefined ? null : (
+      <div key={label}>
+        <dt className="text-muted-foreground">{label}</dt>
+        <dd className="mt-1">{enabled ? "On" : "Off"}</dd>
+      </div>
+    ),
   );
 }

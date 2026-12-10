@@ -72,6 +72,7 @@ import { getTableConfig as getPgTableConfig } from "drizzle-orm/pg-core";
 import { drizzle as drizzlePg } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import { loadLocalEnv, parseArgs } from "./cli-utils";
+import { convertRow } from "./migrate-d1-row";
 // The Node-safe raw barrels (not ../src/db/schema, the provider-aware one, which
 // imports cloudflare:workers). Importing the barrels keeps the table list in sync
 // automatically if a schema file is later added.
@@ -94,12 +95,6 @@ const sinceHours = Number(args["since-hours"]) || 12;
 const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
 const apiToken = process.env.CLOUDFLARE_API_TOKEN;
 const connectionString = process.env.POSTGRES_DATABASE_URL;
-
-// D1's `current_timestamp` text is `YYYY-MM-DD HH:MM:SS`. App code elsewhere
-// writes `new Date().toISOString()`, which already has a `T` separator and never
-// matches this pattern, so it is left untouched.
-const SPACE_TIMESTAMP = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/u;
-const toIsoText = (value: string) => `${value.replace(" ", "T")}.000Z`;
 
 function resolveDatabaseId(): string {
   const override = process.env.CLOUDFLARE_D1_DATABASE_ID?.trim();
@@ -277,31 +272,6 @@ function buildUpsert(pgTable: Table, arbiterNames: string[]) {
     }
   }
   return { target, set };
-}
-
-// Decode a raw D1 row into the shape Drizzle's Postgres insert expects, reusing
-// each SQLite column's codec (epoch-ms -> Date, 0/1 -> boolean), then normalize
-// legacy space-format timestamp text to ISO.
-function convertRow(
-  sqliteTable: Table,
-  row: Record<string, unknown>,
-): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const [jsKey, column] of Object.entries(
-    getTableColumns(sqliteTable),
-  ) as [string, Column][]) {
-    const raw = row[column.name];
-    if (raw === null || raw === undefined) {
-      out[jsKey] = null;
-      continue;
-    }
-    let value = column.mapFromDriverValue(raw);
-    if (typeof value === "string" && SPACE_TIMESTAMP.test(value)) {
-      value = toIsoText(value);
-    }
-    out[jsKey] = value;
-  }
-  return out;
 }
 
 async function countD1(

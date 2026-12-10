@@ -13,18 +13,18 @@ import { runCheck, startRun } from "./aiVisibilityRuns";
 import { prepareAiRun } from "./aiVisibilityCollection";
 import { configuration, customer } from "./aiVisibilityTestFixtures";
 
-const { testDb, first, second, quote, workflow } = await vi.hoisted(
-  async () => {
+const { testDb, first, second, quote, generationCharge, workflow } =
+  await vi.hoisted(async () => {
     const { createAiVisibilityTestDb } = await import("../aiVisibilityTestDb");
     return {
       testDb: await createAiVisibilityTestDb(),
       first: vi.fn<typeof Gemini.startGeminiApiConversation>(),
       second: vi.fn<typeof Gemini.continueGeminiApiConversation>(),
       quote: vi.fn<typeof Gemini.getGeminiApiPricing>(),
+      generationCharge: vi.fn<() => Promise<number | null>>(),
       workflow: { create: vi.fn(), get: vi.fn() },
     };
-  },
-);
+  });
 
 vi.mock("cloudflare:workers", () => ({
   env: { DATABASE_PROVIDER: "d1", AI_VISIBILITY_WORKFLOW: workflow },
@@ -46,6 +46,14 @@ vi.mock(import("../providers/geminiApiConversation"), async (original) => ({
   startGeminiApiConversation: first,
   continueGeminiApiConversation: second,
 }));
+
+vi.mock(
+  import("../providers/openRouterConversationTransport"),
+  async (original) => ({
+    ...(await original()),
+    getOpenRouterGenerationCharge: generationCharge,
+  }),
+);
 
 const projectId = "project";
 const model = "google/gemini-3.8-flash-20260902";
@@ -75,6 +83,7 @@ const firstTurn = {
   receipt: "turn-one",
   continuationContext: "private-replay",
   searchRequests: 1,
+  nativeSearchUsed: true,
 };
 const secondTurn = {
   answer: explanation,
@@ -83,6 +92,7 @@ const secondTurn = {
   costUsd: 0.01,
   receipt: "turn-two",
   searchRequests: 0,
+  nativeSearchUsed: false,
 };
 
 beforeEach(async () => {
@@ -91,11 +101,23 @@ beforeEach(async () => {
     status: async () => ({ status: "running" }),
   });
   quote.mockResolvedValue(pricing);
+  generationCharge.mockResolvedValue(null);
   first.mockResolvedValue(firstTurn);
   second.mockResolvedValue(secondTurn);
 });
 
-async function start(trigger: RunRow["trigger"] = "manual", count = 1) {
+const readAnswer = (observationId: string) =>
+  loadAiAnswer({ projectId, observationId });
+async function collectPair(runId: string, ids: string[]) {
+  await collectAiConversationBatch(runId, ids);
+  await collectAiConversationBatch(runId, ids);
+}
+
+async function start(
+  trigger: RunRow["trigger"] = "manual",
+  count = 1,
+  openaiApiEnabled = false,
+) {
   const config = configuration({
     engines: ["chatgpt", "gemini", "google_ai_mode"],
     locationCode: 2724,
@@ -105,6 +127,8 @@ async function start(trigger: RunRow["trigger"] = "manual", count = 1) {
     })),
     geminiApiEnabled: true,
     geminiApiMaxCostUsd: 0.06 * count,
+    openaiApiEnabled,
+    openaiApiMaxCostUsd: openaiApiEnabled ? 0.06 * count : undefined,
   });
   await repo.saveConfiguration(config);
   const run =
@@ -127,6 +151,16 @@ it("resumes the paid pair without duplicating either turn and only publishes ver
     answerMarkdown: original.answerMarkdown,
     sources: original.citations,
     followup: { answerMarkdown: null, status: "pending" },
+  });
+  expect(
+    (await getRunConversationCosts(run.id))?.usageByEngine?.[0],
+  ).toMatchObject({
+    confirmedSubtotalUsd: 0.03,
+    confirmedChargeUsd: null,
+    turns: [
+      { step: 1, confirmedChargeUsd: 0.03 },
+      { step: 2, confirmedChargeUsd: null },
+    ],
   });
   const { conversationIds: resumedIds = [] } = await prepareAiRun(run.id);
   expect(resumedIds).toEqual([id]);
@@ -171,18 +205,12 @@ it.each([
   async (identity) => {
     const { run, programIds } = await start();
     second.mockResolvedValueOnce({
-      answer: explanation,
+      ...secondTurn,
       model: identity.model,
       provider: identity.provider,
-      costUsd: 0.01,
-      receipt: "turn-two",
-      searchRequests: 0,
     });
-    await collectAiConversationBatch(run.id, programIds);
-    await collectAiConversationBatch(run.id, programIds);
-    expect(
-      await loadAiAnswer({ projectId, observationId: programIds[0] }),
-    ).toMatchObject({
+    await collectPair(run.id, programIds);
+    expect(await readAnswer(programIds[0])).toMatchObject({
       answerMarkdown: original.answerMarkdown,
       followup: {
         status: "unavailable",
@@ -208,20 +236,13 @@ it.each([
   async ({ costUsd, status }) => {
     const { run, programIds } = await start();
     first.mockResolvedValueOnce({
-      answer: original,
-      model,
-      provider,
+      ...firstTurn,
       costUsd,
-      receipt: "turn-one",
-      continuationContext: "private-replay",
       searchRequests: 4,
     });
-    await collectAiConversationBatch(run.id, programIds);
-    await collectAiConversationBatch(run.id, programIds);
+    await collectPair(run.id, programIds);
     expect(second).not.toHaveBeenCalled();
-    expect(
-      await loadAiAnswer({ projectId, observationId: programIds[0] }),
-    ).toMatchObject({
+    expect(await readAnswer(programIds[0])).toMatchObject({
       answerMarkdown: original.answerMarkdown,
       followup: { status, answerMarkdown: null },
     });
@@ -244,14 +265,10 @@ it.each([
     second.mockResolvedValue({ ...secondTurn, costUsd: 0.000246 });
 
     const { run, programIds } = await start();
-    await collectAiConversationBatch(run.id, programIds);
-    await collectAiConversationBatch(run.id, programIds);
+    await collectPair(run.id, programIds);
 
     expect(second).toHaveBeenCalledTimes(dispatched);
-    const answer = await loadAiAnswer({
-      projectId,
-      observationId: programIds[0],
-    });
+    const answer = await readAnswer(programIds[0]);
     expect(answer.followup?.status).toBe(status);
   },
 );
@@ -262,9 +279,7 @@ it("does not redispatch a turn after OpenRouter may have accepted it", async () 
   for (let attempt = 0; attempt < 3; attempt++)
     await collectAiConversationBatch(run.id, programIds);
   expect(second).toHaveBeenCalledTimes(1);
-  expect(
-    await loadAiAnswer({ projectId, observationId: programIds[0] }),
-  ).toMatchObject({
+  expect(await readAnswer(programIds[0])).toMatchObject({
     answerMarkdown: original.answerMarkdown,
     followup: { status: "reconciliation_required", answerMarkdown: null },
   });
@@ -288,10 +303,10 @@ it("keeps web answers live in a baseline with a pending Gemini API conversation"
   });
 });
 
-it("plans 75 web observations and 25 Gemini API observations for a complete tracker", async () => {
-  const { run, plan, programIds } = await start("scheduled", 25);
-  expect(run.expected).toBe(100);
-  expect(programIds).toHaveLength(25);
+it("plans 75 web observations and 25 API observations per verified model for a complete tracker", async () => {
+  const { run, plan, programIds } = await start("scheduled", 25, true);
+  expect(run.expected).toBe(125);
+  expect(programIds).toHaveLength(50);
   expect(plan.live).toBe(false);
   if (!plan.live)
     expect(
@@ -303,40 +318,40 @@ it("plans 75 web observations and 25 Gemini API observations for a complete trac
     ]);
 });
 
-it("keeps the scheduled web collection when OpenRouter has become unavailable", async () => {
-  quote.mockResolvedValueOnce(null);
-  const { run, plan } = await start("scheduled");
-  expect(plan.conversationIds).toBeUndefined();
+it("keeps scheduled web and OpenAI collection when the Gemini quote is unavailable", async () => {
+  quote.mockImplementation(async (_access, options) =>
+    options?.engine === "openai_api" ? pricing : null,
+  );
+  const { run, plan, programIds } = await start("scheduled", 1, true);
+  expect(programIds).toHaveLength(1);
   if (!plan.live) expect(plan.batches).toHaveLength(3);
+  first.mockResolvedValueOnce({
+    ...firstTurn,
+    model: "openai/gpt-5-mini-2025-08-07",
+    provider: "OpenAI",
+  });
+  await collectAiConversationBatch(run.id, programIds);
+  expect(first).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ engine: "openai_api" }),
+  );
   const observation = (await repo.getObservations([run.id])).find(
     ({ engine }) => engine === "gemini_api",
   )!;
-  const result = await loadAiAnswer({
-    projectId,
-    observationId: observation.id,
-  });
+  const result = await readAnswer(observation.id);
   expect(result.observation.status).toBe("failed");
   expect(result.followup?.status).toBe("unavailable");
-  expect(result.followup?.error).toContain("OpenRouter");
 });
 
 it("stops other paid turns when one search has already used the run budget", async () => {
   const { run, programIds } = await start("manual", 2);
   first.mockResolvedValueOnce({
-    answer: original,
-    model,
-    provider,
+    ...firstTurn,
     costUsd: 0.12,
-    receipt: "turn-one-fan-out",
-    continuationContext: "private-replay",
     searchRequests: 6,
   });
-  await collectAiConversationBatch(run.id, programIds);
-  await collectAiConversationBatch(run.id, programIds);
+  await collectPair(run.id, programIds);
   expect(second).not.toHaveBeenCalled();
-  expect(
-    await loadAiAnswer({ projectId, observationId: programIds[1] }),
-  ).toMatchObject({
+  expect(await readAnswer(programIds[1])).toMatchObject({
     followup: { status: "unavailable", answerMarkdown: null },
   });
 });
@@ -351,10 +366,57 @@ it("blocks the pending second turn after the pilot is disabled", async () => {
   });
   await collectAiConversationBatch(run.id, programIds);
   expect(second).not.toHaveBeenCalled();
-  expect(
-    await loadAiAnswer({ projectId, observationId: programIds[0] }),
-  ).toMatchObject({
+  expect(await readAnswer(programIds[0])).toMatchObject({
     answerMarkdown: original.answerMarkdown,
     followup: { status: "unavailable", answerMarkdown: null },
+  });
+});
+
+it("keeps each series' exact charge and reports its own second turn", async () => {
+  const { run } = await start("scheduled", 1, true);
+  const rows = await repo.getObservations([run.id]);
+  const openai = rows.find((row) => row.engine === "openai_api")!;
+  const openaiIdentity = {
+    model: "openai/gpt-5-mini-2025-08-07",
+    provider: "OpenAI",
+  };
+  first.mockResolvedValueOnce({
+    ...firstTurn,
+    ...openaiIdentity,
+    costUsd: 0.00571875,
+  });
+  second.mockResolvedValueOnce({ ...secondTurn, ...openaiIdentity });
+  await collectPair(run.id, [openai.id]);
+  expect(await readAnswer(openai.id)).toMatchObject({
+    followup: {
+      modelVerification: { status: "verified" },
+      turns: [
+        { step: 1, chargeUsd: 0.00571875, nativeSearchUsed: true },
+        { step: 2, chargeUsd: 0.01, nativeSearchUsed: false },
+      ],
+    },
+  });
+  const result = await getRunConversationCosts(run.id);
+  expect(result?.usageByEngine).toContainEqual(
+    expect.objectContaining({
+      engine: "openai_api",
+      confirmedChargeUsd: 0.01571875,
+      confirmedUnits: 2,
+    }),
+  );
+  expect(result?.geminiApi?.pending).toBe(1);
+});
+
+it("reconciles a late first receipt and reserves the second turn once", async () => {
+  first.mockResolvedValueOnce({ ...firstTurn, costUsd: null });
+  generationCharge.mockResolvedValueOnce(0.00571875);
+  const { run, programIds } = await start();
+  await collectPair(run.id, programIds);
+  expect(second).toHaveBeenCalledTimes(1);
+  expect(
+    (await getRunConversationCosts(run.id))?.usageByEngine?.[0],
+  ).toMatchObject({
+    engine: "gemini_api",
+    confirmedChargeUsd: 0.01571875,
   });
 });

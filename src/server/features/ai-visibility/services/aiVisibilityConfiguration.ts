@@ -68,6 +68,7 @@ export function aiScope(config: ConfigurationRows, promptIds?: string[]) {
     engines: [
       ...trackerEngines(config.tracker),
       ...(config.tracker.geminiApiEnabled ? (["gemini_api"] as const) : []),
+      ...(config.tracker.openaiApiEnabled ? (["openai_api"] as const) : []),
     ],
   };
 }
@@ -133,6 +134,8 @@ export function projectAiConfiguration(input: {
           followupsMaxCostMicros: null,
           geminiApiEnabled: false,
           geminiApiMaxCostMicros: null,
+          openaiApiEnabled: false,
+          openaiApiMaxCostMicros: null,
           ...engineColumns(["chatgpt", "gemini"]),
           ...input.projectMarket,
           scheduleInterval: "weekly",
@@ -154,6 +157,12 @@ export function projectAiConfiguration(input: {
     rows.tracker.geminiApiMaxCostMicros = usdMicros(patch.geminiApiMaxCostUsd);
   if (!rows.tracker.geminiApiEnabled)
     rows.tracker.geminiApiMaxCostMicros = null;
+  if (patch.openaiApiEnabled !== undefined)
+    rows.tracker.openaiApiEnabled = patch.openaiApiEnabled;
+  if (patch.openaiApiMaxCostUsd !== undefined)
+    rows.tracker.openaiApiMaxCostMicros = usdMicros(patch.openaiApiMaxCostUsd);
+  if (!rows.tracker.openaiApiEnabled)
+    rows.tracker.openaiApiMaxCostMicros = null;
   if (patch.engines)
     Object.assign(rows.tracker, engineColumns([...new Set(patch.engines)]));
   applyMarket(rows, patch, !previous, trackerEngines(rows.tracker));

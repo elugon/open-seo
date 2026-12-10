@@ -10,9 +10,17 @@ const trackingEngineSchema = z.enum([
   "claude",
   "perplexity",
 ]);
+export const aiFollowupProviderSchema = z.enum([
+  "brightdata",
+  "apify",
+  "serpapi",
+  "openrouter",
+]);
+
 export const aiEngineSchema = z.enum([
   ...trackingEngineSchema.options,
   "gemini_api",
+  "openai_api",
 ]);
 export const aiProjectSchema = z.object({ projectId: z.string().uuid() });
 const topicSchema = z.string().trim().min(1).max(100);
@@ -38,6 +46,18 @@ export const aiTrackerPatchSchema = z.object({
     .describe(
       "Approved maximum Gemini API cost per execution in USD, separate from the regular tracking cost.",
     ),
+  openaiApiEnabled: z
+    .boolean()
+    .optional()
+    .describe(
+      "Collect separate two-turn OpenAI API observations through OpenRouter.",
+    ),
+  openaiApiMaxCostUsd: z
+    .number()
+    .positive()
+    .max(100)
+    .optional()
+    .describe("Approved maximum OpenAI API cost per execution in USD."),
   engines: z
     .array(trackingEngineSchema)
     .min(1)
@@ -147,7 +167,7 @@ export const aiResultsSchema = aiProjectSchema.extend({
     .max(aiEngineSchema.options.length)
     .nullish()
     .describe(
-      "Omit or null for regular tracking engines in one call. Include gemini_api to read the separate OpenRouter observations. An empty array selects no engines. Do not use the string all.",
+      "Omit or null for regular tracking engines in one call. Include gemini_api or openai_api to read separate OpenRouter observations. An empty array selects no engines. Do not use the string all.",
     ),
   promptId: z
     .string()
@@ -185,6 +205,9 @@ export const aiSourcesSchema = aiResultsSchema.extend({
   ownership: z.enum(["all", "own", "competitor", "other"]).default("all"),
 });
 export const aiTrendSchema = aiProjectSchema.extend({
+  engines: aiResultsSchema.shape.engines.describe(
+    "Omit to summarize regular tracking. Select an engine to review one series.",
+  ),
   days: z
     .union([z.literal(7), z.literal(28), z.literal(90)])
     .default(7)
@@ -193,6 +216,12 @@ export const aiTrendSchema = aiProjectSchema.extend({
     ),
 });
 export const aiAnswerSchema = aiProjectSchema.extend({
+  evidence: z
+    .enum(["search_results", "fan_out_queries"])
+    .optional()
+    .describe(
+      "Read a separate page of ChatGPT web evidence. Keep this value when passing nextCursor.",
+    ),
   cursor: z
     .string()
     .regex(/^\d{1,7}(?:\.[0-9a-f]{64})?$/)
@@ -204,7 +233,7 @@ export const aiAnswerSchema = aiProjectSchema.extend({
 });
 export const aiExportSchema = aiResultsSchema.extend({
   engines: aiResultsSchema.shape.engines.describe(
-    "Omit or null to export regular engines and Gemini API observations together. The default JSON coverage describes regular observations. Use an engine list for a narrower export.",
+    "Omit or null to export regular engines and both OpenRouter API series together. The default JSON coverage describes regular observations. Use an engine list for a narrower export.",
   ),
   format: z.enum(["json", "csv"]).default("json"),
 });

@@ -64,10 +64,17 @@ const followupUsageColumns = new Set([
   "finalized_at",
   "units",
   "charge_micros",
+  "charge_usd_exact",
+  "native_search_used",
+  "observed_search_country",
 ]);
 
 export function isMovableColumn(table: string, column: string): boolean {
-  if (table === "ai_followups" && column === "gemini_api_pricing_json")
+  if (
+    table === "ai_followups" &&
+    (column === "gemini_api_pricing_json" ||
+      column === "openai_api_pricing_json")
+  )
     return false;
   return table !== "ai_followup_operations" || followupUsageColumns.has(column);
 }

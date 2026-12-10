@@ -1,3 +1,4 @@
+import { aiEngineIsDiagnosticApi } from "@/shared/ai-visibility";
 import { useId } from "react";
 import { cn } from "cn";
 import { Info, TriangleAlert } from "lucide-react";
@@ -22,6 +23,7 @@ export type TrackerDraft = {
   languageCode: string;
   followupsEnabled: boolean;
   geminiApiEnabled: boolean;
+  openaiApiEnabled: boolean;
   engines: AiEngine[];
   topic: { name: string; prompts: string[] };
 };
@@ -43,20 +45,23 @@ export function TrackerTrackingFields({
   const country = aiCountryLabel(value.locationCode);
   const followupLabelId = useId();
   const followupHelpId = useId();
-  const geminiApiLabelId = useId();
-  const geminiApiHelpId = useId();
+  const apiId = useId();
   const currentMarket =
     value.locationCode === state.tracker?.locationCode &&
     value.languageCode === state.tracker?.languageCode;
-  const showFollowups =
-    state.followupAvailability !== undefined || state.tracker?.followupsEnabled;
-  const showGeminiApi =
-    state.geminiApiAvailability !== undefined ||
-    state.tracker?.geminiApiEnabled;
-  const geminiApiReason =
-    currentMarket || !state.tracker
-      ? state.geminiApiAvailability?.reason
-      : null;
+  const showFollowups = state.tracker?.followupsEnabled;
+  const apiOptions = [
+    {
+      engine: "gemini_api",
+      field: "geminiApiEnabled",
+      availability: state.geminiApiAvailability,
+    },
+    {
+      engine: "openai_api",
+      field: "openaiApiEnabled",
+      availability: state.openaiApiAvailability,
+    },
+  ] as const;
   const unavailableFollowups = currentMarket
     ? state.followupAvailability?.filter(
         ({ engine, available }) => value.engines.includes(engine) && !available,
@@ -143,14 +148,16 @@ export function TrackerTrackingFields({
         "Scraped responses",
         "Answers as users see them in each AI app.",
         state.capabilities.filter(
-          ({ engine, modelApi }) => engine !== "gemini_api" && !modelApi,
+          ({ engine, modelApi }) =>
+            !aiEngineIsDiagnosticApi(engine) && !modelApi,
         ),
       )}
       {engineGroup(
         "API responses",
         "Answers from each model's API, with web search.",
         state.capabilities.filter(
-          ({ engine, modelApi }) => engine !== "gemini_api" && modelApi,
+          ({ engine, modelApi }) =>
+            !aiEngineIsDiagnosticApi(engine) && modelApi,
         ),
       )}
       <ProjectMarketFields
@@ -167,39 +174,47 @@ export function TrackerTrackingFields({
           })
         }
       />
-      {showGeminiApi && (
-        <div className="space-y-2 rounded-lg border border-border p-3">
-          <label className="flex items-start gap-3">
-            <Checkbox
-              className="mt-0.5"
-              aria-labelledby={geminiApiLabelId}
-              aria-describedby={geminiApiHelpId}
-              checked={value.geminiApiEnabled}
-              disabled={
-                disabled || Boolean(geminiApiReason && !value.geminiApiEnabled)
-              }
-              onCheckedChange={(checked) =>
-                onChange({ ...value, geminiApiEnabled: checked })
-              }
-            />
-            <span>
-              <span id={geminiApiLabelId} className="block text-sm font-medium">
-                <EngineLabel engine="gemini_api" />
+      {apiOptions.map(({ engine, field, availability }) => {
+        if (!availability && !state.tracker?.[field]) return null;
+        const reason =
+          currentMarket || !state.tracker ? availability?.reason : null;
+        const labelId = `${apiId}-${engine}-label`;
+        const helpId = `${apiId}-${engine}-help`;
+        return (
+          <div
+            key={engine}
+            className="space-y-2 rounded-lg border border-border p-3"
+          >
+            <label className="flex items-start gap-3">
+              <Checkbox
+                className="mt-0.5"
+                aria-labelledby={labelId}
+                aria-describedby={helpId}
+                checked={value[field]}
+                disabled={disabled || Boolean(reason && !value[field])}
+                onCheckedChange={(checked) =>
+                  onChange({ ...value, [field]: checked })
+                }
+              />
+              <span>
+                <span id={labelId} className="block text-sm font-medium">
+                  <EngineLabel engine={engine} />
+                </span>
+                <span
+                  id={helpId}
+                  className="block text-sm text-muted-foreground"
+                >
+                  Ask the same model to explain its OpenRouter answer. Review
+                  the cost before saving.
+                  {reason && (
+                    <span className="mt-1 block text-xs">{reason}</span>
+                  )}
+                </span>
               </span>
-              <span
-                id={geminiApiHelpId}
-                className="block text-sm text-muted-foreground"
-              >
-                Collect a separate answer through OpenRouter and ask the same
-                Gemini model to explain it. Review the cost before saving.
-                {geminiApiReason && (
-                  <span className="mt-1 block text-xs">{geminiApiReason}</span>
-                )}
-              </span>
-            </span>
-          </label>
-        </div>
-      )}
+            </label>
+          </div>
+        );
+      })}
       {showFollowups && (
         <div className="space-y-2 rounded-lg border border-border p-3">
           <label className="flex items-start gap-3">
@@ -208,21 +223,21 @@ export function TrackerTrackingFields({
               aria-labelledby={followupLabelId}
               aria-describedby={followupHelpId}
               checked={value.followupsEnabled}
-              disabled={disabled}
+              disabled={disabled || !value.followupsEnabled}
               onCheckedChange={(checked) =>
                 onChange({ ...value, followupsEnabled: checked })
               }
             />
             <span>
               <span id={followupLabelId} className="block text-sm font-medium">
-                Collect AI explanations
+                Legacy web follow-ups
               </span>
               <span
                 id={followupHelpId}
                 className="block text-sm text-muted-foreground"
               >
-                Ask why the AI mentioned or omitted your brand and cited or left
-                out your site. Review availability and cost before saving.
+                New web follow-ups have been retired. Turn this setting off to
+                clear it from the tracker. Saved explanations remain readable.
               </span>
             </span>
           </label>

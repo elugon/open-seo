@@ -68,6 +68,14 @@ export async function exportAiData(input: AiExportInput, baseUrl: string) {
             "followup_model_provider",
             "run_openrouter_estimated_usd",
             "run_openrouter_confirmed_charge_usd",
+            "retrieved_pages",
+            "derived_queries",
+            "initial_turn_charge_status",
+            "initial_turn_charge_usd",
+            "initial_turn_native_search_used",
+            "initial_turn_observed_search_country",
+            "followup_turn_charge_status",
+            "followup_turn_charge_usd",
           ]
             .map(csvCell)
             .join(","),
@@ -100,6 +108,16 @@ export async function exportAiData(input: AiExportInput, baseUrl: string) {
               a.followup?.modelVerification?.followupProvider,
               openRouterUsage?.estimatedUsd,
               openRouterUsage?.confirmedChargeUsd,
+              a.webEvidence && JSON.stringify(a.webEvidence.search_results),
+              a.webEvidence && JSON.stringify(a.webEvidence.fan_out_queries),
+              a.followup?.turns?.find(({ step }) => step === 1)?.status,
+              a.followup?.turns?.find(({ step }) => step === 1)?.chargeUsd,
+              a.followup?.turns?.find(({ step }) => step === 1)
+                ?.nativeSearchUsed,
+              a.followup?.turns?.find(({ step }) => step === 1)
+                ?.observedSearchCountry,
+              a.followup?.turns?.find(({ step }) => step === 2)?.status,
+              a.followup?.turns?.find(({ step }) => step === 2)?.chargeUsd,
             ]
               .map(csvCell)
               .join(","),

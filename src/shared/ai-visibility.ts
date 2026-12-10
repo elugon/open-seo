@@ -1,3 +1,21 @@
+export type {
+  AiObservationRow,
+  AiBrandSummary,
+  AiResults,
+  AiSource,
+  AiWebEvidenceKind,
+  AiWebEvidenceStatus,
+  AiWebEvidenceItem,
+  AiWebEvidence,
+  AiAnswer,
+  AiSourceRow,
+  AiSources,
+  AiTrendCoverage,
+  AiTrendMetric,
+  AiTrendComparison,
+  AiTrend,
+} from "./ai-visibility-result-types";
+import type { AiSource } from "./ai-visibility-result-types";
 import type {
   GeminiApiEstimate,
   GeminiApiModelVerification,
@@ -14,6 +32,7 @@ export type AiEngine =
   | "chatgpt"
   | "gemini"
   | "gemini_api"
+  | "openai_api"
   | "google_ai_overview"
   | "google_ai_mode"
   | "claude"
@@ -22,6 +41,7 @@ export const AI_ENGINE_LABELS: Record<AiEngine, string> = {
   chatgpt: "ChatGPT",
   gemini: "Gemini",
   gemini_api: "Gemini API · OpenRouter",
+  openai_api: "OpenAI API · OpenRouter",
   google_ai_overview: "Google AI Overviews",
   google_ai_mode: "Google AI Mode",
   claude: "Claude",
@@ -32,6 +52,15 @@ export const AI_ENGINE_LABELS: Record<AiEngine, string> = {
  * LLM Responses API, at live API pricing. Each name is also its API model slug.
  */
 export type AiModelApiEngine = Extract<AiEngine, "claude" | "perplexity">;
+export type DiagnosticApiEngine = Extract<
+  AiEngine,
+  "gemini_api" | "openai_api"
+>;
+export function aiEngineIsDiagnosticApi(
+  engine: AiEngine,
+): engine is DiagnosticApiEngine {
+  return engine === "gemini_api" || engine === "openai_api";
+}
 export function aiEngineUsesModelApi(
   engine: AiEngine,
 ): engine is AiModelApiEngine {
@@ -129,9 +158,23 @@ export interface AiFollowup {
   sources: AiSource[];
   collectedAt: string | null;
   error: string | null;
+  turns?: {
+    step: 1 | 2;
+    chargeUsd: number | null;
+    nativeSearchUsed: boolean | null;
+    observedSearchCountry: string | null;
+    status: "pending" | "confirmed" | "unknown";
+  }[];
+}
+interface AiRunChargeTotals {
+  confirmedSubtotalUsd: number;
+  confirmedChargeUsd: number | null;
+  unknownOperations: number;
+  confirmedUnits: number;
 }
 export interface AiRunProviderUsage {
   provider: string;
+  engine?: DiagnosticApiEngine;
   unit: string;
   estimatedUnits: number;
   estimatedUsd?: number;
@@ -146,6 +189,8 @@ export interface AiTracker {
   followupsMaxCostUsd?: number | null;
   geminiApiEnabled?: boolean;
   geminiApiMaxCostUsd?: number | null;
+  openaiApiEnabled?: boolean;
+  openaiApiMaxCostUsd?: number | null;
   id: string;
   projectId: string;
   enabled: boolean;
@@ -168,6 +213,19 @@ export interface AiCapability {
 }
 export interface AiRun {
   geminiApi?: GeminiApiProgress;
+  openaiApi?: GeminiApiProgress;
+  web?: {
+    expected: number;
+    completed: number;
+    failed: number;
+    pending: number;
+  };
+  usageByEngine?: (AiRunChargeTotals & {
+    engine: DiagnosticApiEngine;
+    provider: "openrouter";
+    estimatedUsd: number;
+    turns: (AiRunChargeTotals & { step: 1 | 2 })[];
+  })[];
   followups?: {
     expected: number;
     pending: number;
@@ -190,6 +248,7 @@ export interface AiRun {
 }
 export interface AiTrackerState {
   geminiApiAvailability?: { available: boolean; reason: string | null };
+  openaiApiAvailability?: { available: boolean; reason: string | null };
   followupAvailability?: {
     engine: AiEngine;
     available: boolean;
@@ -227,8 +286,10 @@ export interface AiPromptResearchResult {
 }
 export interface AiCostEstimate {
   geminiApi?: GeminiApiEstimate;
+  openaiApi?: GeminiApiEstimate;
   followupCount?: number;
   followupsReady?: boolean;
+  webReady?: boolean;
   providerBreakdown?: {
     engine: AiEngine;
     provider: string;
@@ -255,168 +316,6 @@ export interface AiCostEstimate {
   currency: "USD";
   warnings: string[];
 }
-export interface AiBrandResult {
-  name: string;
-  domain: string;
-  own: boolean;
-  mentioned: boolean;
-  cited: boolean;
-  /** Character offset of the first mention in the answer, or null. */
-  firstMention: number | null;
-}
-export interface AiObservationRow {
-  followupStatus?: AiFollowupStatus;
-  methodology?: AiFollowupProvider | null;
-  id: string;
-  runId: string;
-  promptId: string;
-  prompt: string;
-  topic: string;
-  branded: boolean;
-  engine: AiEngine;
-  status: AiObservationStatus;
-  answerStatus: "answered" | "no_answer" | null;
-  brands: AiBrandResult[];
-  citationCount: number;
-  collectedAt: string | null;
-  error: string | null;
-}
-export interface AiBrandSummary {
-  name: string;
-  domain: string;
-  own: boolean;
-  /** Answered collections in scope; the denominator for both rates. */
-  answers: number;
-  mentions: number;
-  citations: number;
-  /** Sum and count of mention positions (1 = named first) in answers naming it. */
-  positionTotal: number;
-  positionCount: number;
-}
-export interface AiResults {
-  runId: string | null;
-  run: AiRun | null;
-  rows: AiObservationRow[];
-  totalCount: number;
-  nextCursor: string | null;
-  summaries: AiBrandSummary[];
-  coverage: {
-    expected: number;
-    completed: number;
-    noAnswer: number;
-    failed: number;
-    pending: number;
-  };
-  appliedFilters: {
-    topic?: string;
-    engines?: AiEngine[];
-    competitorGap: boolean;
-    branded: string;
-  };
-  truncated: boolean;
-}
-export interface AiSource {
-  url: string;
-  domain: string;
-  title: string | null;
-  position: number;
-}
-export interface AiAnswer {
-  followup?: AiFollowup;
-  nextCursor?: string | null;
-  observation: AiObservationRow;
-  answerText: string | null;
-  answerMarkdown: string | null;
-  /** Cited pages, in the engine's order. */
-  sources: AiSource[];
-  /** Where each mentioned brand appears in answerText. */
-  mentions: { domain: string; spans: { start: number; end: number }[] }[];
-  requestedLocationCode: number;
-  requestedLanguageCode: string;
-  truncated: boolean;
-}
-export interface AiSourceRow {
-  key: string;
-  url: string | null;
-  domain: string;
-  title: string | null;
-  ownership: "own" | "competitor" | "other";
-  answerCount: number;
-  promptCount: number;
-  /** The tracked prompts whose answers cited this source. */
-  promptIds: string[];
-  engines: { engine: AiEngine; answerCount: number }[];
-  observationIds: string[];
-  truncated: boolean;
-}
-export interface AiSources {
-  runId: string | null;
-  rows: AiSourceRow[];
-  totalCount: number;
-  nextCursor: string | null;
-  coverage: AiResults["coverage"];
-  appliedFilters: AiResults["appliedFilters"] & {
-    ownership: "all" | "own" | "competitor" | "other";
-  };
-  groupBy: "url" | "domain";
-  truncated: boolean;
-}
-
-export interface AiTrendCoverage {
-  runs: number;
-  expected: number;
-  answered: number;
-  noAnswer: number;
-  failed: number;
-}
-export interface AiTrendPeriod {
-  start: string;
-  end: string;
-  coverage: AiTrendCoverage;
-}
-/**
- * One metric over prompt/engine/market/brand-identity cells. Each rate is the mean of the
- * cells' own rates, so every cell counts equally in both periods.
- */
-export interface AiTrendMetric {
-  /** Mean over matched cells, or over every current cell without a comparison. */
-  current: number | null;
-  previous: number | null;
-  /** Percentage points, only when the comparison is fair. */
-  change: number | null;
-  matchedCells: number;
-  currentCells: number;
-  previousCells: number;
-}
-export type AiTrendComparison =
-  | "comparable"
-  | "incomplete"
-  | "scope_changed"
-  | "no_previous"
-  | "no_data";
-export interface AiTrend {
-  methodologies?: (AiFollowupProvider | null)[];
-  days: number;
-  comparison: AiTrendComparison;
-  current: AiTrendPeriod;
-  previous: AiTrendPeriod;
-  mentions: AiTrendMetric;
-  citations: AiTrendMetric;
-  engines: {
-    engine: AiEngine;
-    mentions: AiTrendMetric;
-    citations: AiTrendMetric;
-  }[];
-  /** One point per finished baseline or scheduled run, oldest first. */
-  runs: {
-    runId: string;
-    createdAt: string;
-    mentionRate: number | null;
-    citationRate: number | null;
-    coverage: AiTrendCoverage;
-  }[];
-}
-
 /** "In progress" while a collection is unfinished. */
 export function aiObservationStatusLabel(status: AiObservationStatus): string {
   return status === "pending" ? "In progress" : status;

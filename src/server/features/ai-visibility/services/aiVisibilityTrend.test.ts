@@ -93,27 +93,59 @@ describe("loadAiTrend", () => {
     expect(trend.runs.map((point) => point.mentionRate)).toEqual([0, 100, 50]);
   });
 
-  it("keeps Gemini API observations out of web trends", async () => {
-    const web = { engine: "gemini" } satisfies Partial<Row>;
-    const api = {
-      engine: "gemini_api",
-      methodology: "openrouter",
-    } satisfies Partial<Row>;
+  it.each(["gemini_api", "openai_api"] as const)(
+    "keeps %s observations out of web trends and allows a separate trend",
+    async (engine) => {
+      const web = { engine: "gemini" } satisfies Partial<Row>;
+      const api = {
+        engine,
+        methodology: "openrouter",
+      } satisfies Partial<Row>;
+      mocks.listTrendRuns.mockResolvedValue([run("old", 10), run("new", 1)]);
+      mocks.getTrendObservations.mockResolvedValue([
+        answer("old", "a", false, web),
+        answer("old", "a", true, { ...api, cited: true }),
+        answer("new", "a", true, { ...web, cited: true }),
+        answer("new", "a", false, api),
+      ]);
+
+      const trend = await loadAiTrend(input);
+
+      expect(trend.current.coverage).toMatchObject({
+        expected: 1,
+        answered: 1,
+      });
+      expect(trend.previous.coverage).toMatchObject({
+        expected: 1,
+        answered: 1,
+      });
+      expect(trend.mentions).toMatchObject({ current: 100, previous: 0 });
+      expect(trend.citations).toMatchObject({ current: 100, previous: 0 });
+      expect(trend.engines.map((row) => row.engine)).toEqual(["gemini"]);
+      const apiTrend = await loadAiTrend({ ...input, engines: [engine] });
+      expect(apiTrend.engines.map((row) => row.engine)).toEqual([engine]);
+      expect(apiTrend.mentions).toMatchObject({ current: 0, previous: 100 });
+    },
+  );
+
+  it("excludes runs without observations for the selected engine", async () => {
     mocks.listTrendRuns.mockResolvedValue([run("old", 10), run("new", 1)]);
     mocks.getTrendObservations.mockResolvedValue([
-      answer("old", "a", false, web),
-      answer("old", "a", true, { ...api, cited: true }),
-      answer("new", "a", true, { ...web, cited: true }),
-      answer("new", "a", false, api),
+      answer("old", "a", false, {
+        engine: "gemini_api",
+        methodology: "openrouter",
+      }),
+      answer("new", "a", true, {
+        engine: "openai_api",
+        methodology: "openrouter",
+      }),
     ]);
 
-    const trend = await loadAiTrend(input);
+    const trend = await loadAiTrend({ ...input, engines: ["openai_api"] });
 
-    expect(trend.current.coverage).toMatchObject({ expected: 1, answered: 1 });
-    expect(trend.previous.coverage).toMatchObject({ expected: 1, answered: 1 });
-    expect(trend.mentions).toMatchObject({ current: 100, previous: 0 });
-    expect(trend.citations).toMatchObject({ current: 100, previous: 0 });
-    expect(trend.engines.map(({ engine }) => engine)).toEqual(["gemini"]);
+    expect(trend.previous.coverage.runs).toBe(0);
+    expect(trend.comparison).toBe("no_previous");
+    expect(trend.runs.map(({ runId }) => runId)).toEqual(["new"]);
   });
 
   it("does not count failed collections as lost visibility", async () => {
