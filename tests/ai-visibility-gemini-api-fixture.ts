@@ -230,7 +230,7 @@ export async function verifyOpenRouterHttpRun(
     },
     {
       engine: "openai_api",
-      estimate: 0.075056,
+      estimate: 0.185648,
       search: 0.03,
       limits: { replayBytes: 65_536, outputTokens: 2_048 },
     },
@@ -275,9 +275,8 @@ export async function verifyOpenRouterHttpRun(
     }),
     "estimate_ai_visibility_cost",
   );
-  expect(quote.geminiApi.estimatedUsd).toBeGreaterThan(
-    quote.openaiApi.estimatedUsd,
-  );
+  expect(quote.geminiApi.estimatedUsd).toBe(0.081936);
+  expect(quote.openaiApi.estimatedUsd).toBe(0.083248);
   const saved = await ownerCall("save_ai_visibility_tracker", {
     ...patch,
     geminiApiMaxCostUsd: quote.geminiApi.estimatedUsd,
@@ -317,5 +316,34 @@ export async function verifyOpenRouterHttpRun(
   const web = await ownerCall("get_ai_visibility_results", { runId: id });
   expect(web.structuredContent).toMatchObject({
     data: { coverage: { expected: 3, completed: 3 } },
+  });
+  const openAi = await ownerCall("get_ai_visibility_results", {
+    runId: id,
+    engines: ["openai_api"],
+  });
+  const {
+    data: {
+      rows: [{ id: observationId }],
+    },
+  } = structured(
+    openAi,
+    z.object({
+      data: z.object({ rows: z.tuple([z.object({ id: z.uuid() })]) }),
+    }),
+    "get_ai_visibility_results",
+  );
+  const answer = await ownerCall("get_ai_visibility_answer", { observationId });
+  expect(answer.structuredContent).toMatchObject({
+    data: {
+      followup: {
+        modelVerification: {
+          status: "verified",
+          originalModel: "openai/gpt-6.1-terra-20261026",
+          originalProvider: "OpenAI",
+          followupModel: "openai/gpt-6.1-terra-20261026",
+          followupProvider: "OpenAI",
+        },
+      },
+    },
   });
 }

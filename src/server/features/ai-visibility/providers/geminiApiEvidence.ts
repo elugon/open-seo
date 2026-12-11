@@ -11,8 +11,8 @@ export const openRouterConversationProfiles = {
     searchType: "google_search",
   },
   openai_api: {
-    model: "openai/gpt-5-mini-2025-08-07",
-    canonicalModel: "openai/gpt-5-mini",
+    model: "openai/gpt-6.1-terra-20261026",
+    canonicalModel: "openai/gpt-6.1-terra",
     provider: "openai",
     providerName: "OpenAI",
     searchType: "web_search",
