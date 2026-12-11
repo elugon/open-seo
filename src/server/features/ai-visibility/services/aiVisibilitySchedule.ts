@@ -48,17 +48,23 @@ export async function setSchedule(
   }
   const scheduleInterval = input.scheduleInterval ?? tracker.scheduleInterval;
   // When moving an existing tracker to fixed calendar days, keep its UTC time.
-  const previous = tracker.nextCheckAt && new Date(tracker.nextCheckAt);
+  const previous = tracker.nextCheckAt ? new Date(tracker.nextCheckAt) : null;
   const time =
     input.scheduleTime ??
     (scheduleInterval === THREE_TIMES_MONTHLY && previous
       ? { hour: previous.getUTCHours(), minute: previous.getUTCMinutes() }
       : undefined);
-  // The stored next check is the chosen slot. An unchanged schedule keeps it.
+  // A fixed-calendar tracker skips slots that became due while paused.
+  const missedWhilePaused =
+    scheduleInterval === THREE_TIMES_MONTHLY &&
+    !tracker.enabled &&
+    previous !== null &&
+    previous.getTime() <= Date.now();
   const nextCheckAt =
     input.scheduleTime ||
     scheduleInterval !== tracker.scheduleInterval ||
-    !tracker.nextCheckAt
+    !tracker.nextCheckAt ||
+    missedWhilePaused
       ? computeNextAiCheckAt(scheduleInterval, null, time)
       : tracker.nextCheckAt;
   await repo.updateTracker(tracker.id, {
