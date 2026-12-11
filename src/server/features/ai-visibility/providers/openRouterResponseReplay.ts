@@ -5,6 +5,7 @@ import type { generateOpenRouterResponse } from "./openRouterConversationTranspo
 
 export const MAX_PROMPT_CHARS = 2_000;
 export const MAX_REPLAY_BYTES = 16_384;
+export const MAX_OPENAI_DIAGNOSTIC_REPLAY_BYTES = 65_536;
 const MAX_FOLLOWUP_BYTES = 3_900;
 
 const searchOutputSchema = z.looseObject({
@@ -87,12 +88,15 @@ export function continuationIssueFor(
   return null;
 }
 
-export function encodeReplayContext(context: object): {
+export function encodeReplayContext(
+  context: object,
+  maxReplayBytes = MAX_REPLAY_BYTES,
+): {
   continuationContext?: string;
   continuationIssue?: string;
 } {
   const replay = JSON.stringify(context);
-  if (new TextEncoder().encode(replay).byteLength > MAX_REPLAY_BYTES)
+  if (new TextEncoder().encode(replay).byteLength > maxReplayBytes)
     return {
       continuationIssue:
         "OpenRouter returned history larger than the approved replay limit.",
@@ -105,8 +109,9 @@ export function buildResponseReplay(
   engine: DiagnosticApiEngine,
   prompt: string,
   instructions: string,
-  nativeSearch: boolean,
+  options: { nativeSearch: boolean; maxReplayBytes: number },
 ) {
+  const { nativeSearch, maxReplayBytes } = options;
   const continuationIssue = continuationIssueFor(
     response,
     engine,
@@ -125,7 +130,7 @@ export function buildResponseReplay(
       continuationIssue:
         "OpenRouter returned history in a format that cannot be replayed.",
     };
-  return encodeReplayContext(context.data);
+  return encodeReplayContext(context.data, maxReplayBytes);
 }
 
 export function acceptsFollowupPrompt(prompt: string) {
@@ -138,16 +143,22 @@ export function acceptsFollowupPrompt(prompt: string) {
 export function parseResponseReplay(
   context: string,
   engine: DiagnosticApiEngine,
+  maxReplayBytes = MAX_REPLAY_BYTES,
 ) {
-  const replay = replaySchema.safeParse(parseReplayJson(context)).data;
+  const replay = replaySchema.safeParse(
+    parseReplayJson(context, maxReplayBytes),
+  ).data;
   return replay?.engine === engine &&
     replay.output.some(({ type }) => type === "message")
     ? replay
     : null;
 }
 
-export function parseReplayJson(context: string): unknown {
-  if (new TextEncoder().encode(context).byteLength > MAX_REPLAY_BYTES)
+export function parseReplayJson(
+  context: string,
+  maxReplayBytes = MAX_REPLAY_BYTES,
+): unknown {
+  if (new TextEncoder().encode(context).byteLength > maxReplayBytes)
     return null;
   try {
     return JSON.parse(context) as unknown;

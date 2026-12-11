@@ -72,7 +72,42 @@ function response(
 
 afterEach(() => vi.unstubAllGlobals());
 
+it("rejects a representative Gemini reserve one microdollar below the minimum before contacting OpenRouter", async () => {
+  const fetch = vi
+    .fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(response({ content: text }));
+  vi.stubGlobal("fetch", fetch);
+  const minimumPrice = {
+    ...price,
+    representativeDiagnostic: "gemini_4096" as const,
+    secondTurnMaxUsd: 0.03072,
+    pairMaxUsd: 0.09072,
+  };
+  await expect(
+    startGeminiApiConversation({
+      ...representative,
+      price: {
+        ...minimumPrice,
+        secondTurnMaxUsd: 0.030719,
+        pairMaxUsd: 0.090719,
+      },
+    }),
+  ).rejects.toMatchObject({ kind: "rejected" });
+  expect(fetch).not.toHaveBeenCalled();
+
+  await expect(
+    startGeminiApiConversation({ ...representative, price: minimumPrice }),
+  ).resolves.toMatchObject({ answer: { answerMarkdown: text } });
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
 it("replays the exact answer, reasoning, and annotation-only citation on the pinned Gemini route", async () => {
+  const expandedPrice = {
+    ...price,
+    representativeDiagnostic: "gemini_4096" as const,
+    secondTurnMaxUsd: 0.04,
+    pairMaxUsd: 0.1,
+  };
   const fetch = vi
     .fn<typeof globalThis.fetch>()
     .mockResolvedValueOnce(
@@ -88,7 +123,10 @@ it("replays the exact answer, reasoning, and annotation-only citation on the pin
     )
     .mockResolvedValueOnce(response({ content: "Faltan datos verificables." }));
   vi.stubGlobal("fetch", fetch);
-  const first = await startGeminiApiConversation(representative);
+  const first = await startGeminiApiConversation({
+    ...representative,
+    price: expandedPrice,
+  });
   expect(first).toMatchObject({
     model,
     provider,
@@ -101,7 +139,7 @@ it("replays the exact answer, reasoning, and annotation-only citation on the pin
   });
   const second = await continueGeminiApiConversation({
     access,
-    price,
+    price: expandedPrice,
     context: first.continuationContext ?? "",
     prompt: followup,
   });
@@ -117,10 +155,10 @@ it("replays the exact answer, reasoning, and annotation-only citation on the pin
     expect(JSON.parse(z.string().parse(init?.body))).toMatchObject({
       model,
       provider: { only: ["google-ai-studio"], allow_fallbacks: false },
-      max_completion_tokens: 2_048,
     });
   }
   expect(JSON.parse(z.string().parse(firstRequest[1]?.body))).toMatchObject({
+    max_completion_tokens: 2_048,
     messages: [{ role: "system" }, { role: "user", content: prompt }],
     tools: [
       {
@@ -134,6 +172,7 @@ it("replays the exact answer, reasoning, and annotation-only citation on the pin
     stop_server_tools_when: [{ type: "step_count_is", step_count: 1 }],
   });
   expect(JSON.parse(z.string().parse(secondRequest[1]?.body))).toMatchObject({
+    max_completion_tokens: 4_096,
     messages: [
       { role: "system" },
       { role: "user", content: prompt },
@@ -212,5 +251,31 @@ it("does not mistake prose URLs for citations or publish an explanation that use
     costUsd: 0.001234567,
     nativeSearchUsed: true,
     answer: { answerMarkdown: null },
+    continuationIssue: "OpenRouter used an unexpected tool in the explanation.",
   });
 });
+
+it.each([null, "La explicación empieza por"])(
+  "reports the output token limit and preserves the charge with incomplete text %j",
+  async (content) => {
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(response({ content: text }, nativeSearch, 1))
+      .mockResolvedValueOnce(response({ content }, {}, 0, 0, "length"));
+    vi.stubGlobal("fetch", fetch);
+    const first = await startGeminiApiConversation(representative);
+    const second = await continueGeminiApiConversation({
+      access,
+      price,
+      context: first.continuationContext ?? "",
+      prompt: followup,
+    });
+    expect(second).toMatchObject({
+      costUsd: 0.001234567,
+      answer: { answerMarkdown: null },
+      continuationIssue:
+        "OpenRouter reached the output token limit before completing the explanation.",
+    });
+    expect(fetch).toHaveBeenCalledTimes(2);
+  },
+);

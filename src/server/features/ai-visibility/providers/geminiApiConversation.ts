@@ -15,6 +15,7 @@ import {
 import {
   acceptsFollowupPrompt,
   buildResponseReplay,
+  MAX_OPENAI_DIAGNOSTIC_REPLAY_BYTES,
   MAX_PROMPT_CHARS,
   MAX_REPLAY_BYTES,
   parseResponseReplay,
@@ -31,6 +32,8 @@ export { isGeminiApiAccess } from "./openRouterConversationTransport";
 export { isExpectedGeminiApiIdentity } from "./geminiApiEvidence";
 
 const MAX_OUTPUT_TOKENS = 2_048;
+const MAX_GEMINI_DIAGNOSTIC_OUTPUT_TOKENS = 4_096;
+const REPLAY_PROMPT_ALLOWANCE = 4_096;
 // Native search can fan out. This is an admission allowance, not a
 // provider-side hard limit on queries or the final charge.
 const ESTIMATED_SEARCH_QUERIES = 3;
@@ -45,8 +48,44 @@ const pricingSnapshot = z.object({
   firstTurnMaxUsd: z.number().positive(),
   secondTurnMaxUsd: z.number().positive(),
   pairMaxUsd: z.number().positive(),
+  representativeDiagnostic: z.enum(["gemini_4096", "openai_65536"]).optional(),
 });
 export type GeminiApiPricing = z.infer<typeof pricingSnapshot>;
+
+const diagnosticPolicy = {
+  gemini_api: "gemini_4096",
+  openai_api: "openai_65536",
+} as const;
+type DiagnosticPolicy = NonNullable<
+  GeminiApiPricing["representativeDiagnostic"]
+>;
+
+export function continuationLimits(diagnostic?: DiagnosticPolicy) {
+  return {
+    replayBytes:
+      diagnostic === "openai_65536"
+        ? MAX_OPENAI_DIAGNOSTIC_REPLAY_BYTES
+        : MAX_REPLAY_BYTES,
+    outputTokens:
+      diagnostic === "gemini_4096"
+        ? MAX_GEMINI_DIAGNOSTIC_OUTPUT_TOKENS
+        : MAX_OUTPUT_TOKENS,
+  };
+}
+
+function secondTurnReserve(
+  promptUsdPerToken: number,
+  completionUsdPerToken: number,
+  diagnostic?: DiagnosticPolicy,
+) {
+  const { replayBytes, outputTokens } = continuationLimits(diagnostic);
+  // UTF-8 bytes overestimate replay text tokens. Reserve room for framing
+  // and the follow-up question in addition to the complete replay.
+  return roundUpUsd(
+    promptUsdPerToken * (replayBytes + REPLAY_PROMPT_ALLOWANCE) +
+      completionUsdPerToken * outputTokens,
+  );
+}
 
 export function readGeminiApiPricingSnapshot(
   value: unknown,
@@ -60,6 +99,25 @@ export function readGeminiApiPricingSnapshot(
       price.pairMaxUsd
   )
     return null;
+  const diagnostic = price.representativeDiagnostic;
+  if (diagnostic) {
+    const { model, provider } =
+      openRouterConversationProfiles[
+        diagnostic === "gemini_4096" ? "gemini_api" : "openai_api"
+      ];
+    if (
+      price.route?.model !== model ||
+      price.route.provider !== provider ||
+      price.searchAllowanceUsd <= 0 ||
+      price.secondTurnMaxUsd <
+        secondTurnReserve(
+          price.promptUsdPerToken,
+          price.completionUsdPerToken,
+          diagnostic,
+        )
+    )
+      return null;
+  }
   return price;
 }
 
@@ -90,11 +148,19 @@ const pinnedEndpoint = z.object({
 
 export async function getGeminiApiPricing(
   access: OpenRouterAccess,
-  options?: { nativeSearch?: false; engine?: DiagnosticApiEngine },
+  options?: {
+    nativeSearch?: false;
+    engine?: DiagnosticApiEngine;
+    representativeDiagnostic?: true;
+  },
 ): Promise<GeminiApiPricing | null> {
   if (!isGeminiApiAccess(access)) return null;
-  const profile =
-    openRouterConversationProfiles[options?.engine ?? "gemini_api"];
+  const engine = options?.engine ?? "gemini_api";
+  const profile = openRouterConversationProfiles[engine];
+  const diagnostic =
+    options?.representativeDiagnostic && options.nativeSearch !== false
+      ? diagnosticPolicy[engine]
+      : undefined;
   try {
     const result = catalog.safeParse(
       await fetchOpenRouterJson(
@@ -120,13 +186,13 @@ export async function getGeminiApiPricing(
       options?.nativeSearch === false
         ? 0
         : roundUpUsd(ESTIMATED_SEARCH_QUERIES * pricing.web_search);
-    // UTF-8 bytes overestimate text tokens for the stored replay. Leave room
-    // for tool markup, search evidence, and the final diagnostic question.
     const firstTurnMaxUsd = roundUpUsd(
       pricing.prompt * 12_288 + completionUsd + searchAllowanceUsd,
     );
-    const secondTurnMaxUsd = roundUpUsd(
-      pricing.prompt * (MAX_REPLAY_BYTES + 4_096) + completionUsd,
+    const secondTurnMaxUsd = secondTurnReserve(
+      pricing.prompt,
+      pricing.completion,
+      diagnostic,
     );
     return {
       route: { model: profile.model, provider: profile.provider },
@@ -137,6 +203,7 @@ export async function getGeminiApiPricing(
       firstTurnMaxUsd,
       secondTurnMaxUsd,
       pairMaxUsd: roundUpUsd(firstTurnMaxUsd + secondTurnMaxUsd),
+      ...(diagnostic && { representativeDiagnostic: diagnostic }),
     };
   } catch {
     return null;
@@ -160,6 +227,7 @@ function pricePerMillion(ratePerToken: number) {
 function requestFields(
   price: GeminiApiPricing | undefined,
   engine: DiagnosticApiEngine,
+  turn: "first" | "second",
 ) {
   const profile = openRouterConversationProfiles[engine];
   const approvedPrice = readGeminiApiPricingSnapshot(price);
@@ -185,7 +253,11 @@ function requestFields(
       },
     },
     plugins: [{ id: "web", enabled: false }],
-    max_output_tokens: MAX_OUTPUT_TOKENS,
+    max_output_tokens:
+      turn === "second"
+        ? continuationLimits(approvedPrice.representativeDiagnostic)
+            .outputTokens
+        : MAX_OUTPUT_TOKENS,
     reasoning: { effort: "low" },
     truncation: "disabled",
     store: false,
@@ -221,7 +293,7 @@ export async function startGeminiApiConversation(input: {
       ? "Responde en español para alguien en España. Antes de responder usa la búsqueda web y cita las fuentes que hayas consultado."
       : "Responde en español para alguien en España. Utiliza la búsqueda web cuando haga falta y cita las fuentes que uses."
     : "Responde en español para alguien en España. No busques en la web. Indica qué información no puedes verificar.";
-  const fields = requestFields(input.price, engine);
+  const fields = requestFields(input.price, engine, "first");
   if (engine === "gemini_api" && nativeSearch && input.requireNativeSearch)
     return startGeminiNativeChat(
       input.access,
@@ -261,13 +333,11 @@ export async function startGeminiApiConversation(input: {
   return {
     ...response.reply,
     nativeSearchUsed: verifiedNativeSearch(response, engine),
-    ...buildResponseReplay(
-      response,
-      engine,
-      input.prompt,
-      instructions,
+    ...buildResponseReplay(response, engine, input.prompt, instructions, {
       nativeSearch,
-    ),
+      maxReplayBytes: continuationLimits(input.price.representativeDiagnostic)
+        .replayBytes,
+    }),
   };
 }
 
@@ -281,20 +351,25 @@ export async function continueGeminiApiConversation(input: {
   const engine = input.engine ?? "gemini_api";
   if (!acceptsFollowupPrompt(input.prompt))
     throw new ConversationProviderError("rejected");
+  const fields = requestFields(input.price, engine, "second");
   const instructions =
     "Responde en español para alguien en España. Responde sobre tu respuesta anterior y usa solo la evidencia ya disponible. No busques en la web. Distingue las fuentes consultadas de las sugeridas. Indica cómo comprobar cada mejora.";
   if (engine === "gemini_api" && isGeminiNativeChatContext(input.context))
     return continueGeminiNativeChat(
       input.access,
-      requestFields(input.price, engine),
+      fields,
       input.context,
       input.prompt,
       instructions,
     );
-  const context = parseResponseReplay(input.context, engine);
+  const context = parseResponseReplay(
+    input.context,
+    engine,
+    continuationLimits(input.price?.representativeDiagnostic).replayBytes,
+  );
   if (!context) throw new ConversationProviderError("rejected");
   const response = await generateOpenRouterResponse(input.access, engine, {
-    ...requestFields(input.price, engine),
+    ...fields,
     instructions,
     input: [
       { role: "user", content: context.prompt },

@@ -72,7 +72,11 @@ describe("OpenAI API conversation", () => {
   };
 
   it("uses the standard catalog rate and replays the grounded answer on the pinned OpenAI endpoint", async () => {
-    const output = [search, reasoning, original];
+    const output = [
+      search,
+      { ...reasoning, encrypted_content: "x".repeat(24_000) },
+      original,
+    ];
     const fetch = vi
       .fn<typeof globalThis.fetch>()
       .mockResolvedValueOnce(
@@ -117,10 +121,14 @@ describe("OpenAI API conversation", () => {
       );
     vi.stubGlobal("fetch", fetch);
 
-    const price = await getGeminiApiPricing(access, { engine });
+    const price = await getGeminiApiPricing(access, {
+      engine,
+      representativeDiagnostic: true,
+    });
     expect(price).toMatchObject({
       promptUsdPerToken: 0.00000025,
       searchAllowanceUsd: 0.03,
+      secondTurnMaxUsd: 0.021504,
     });
     const first = await startGeminiApiConversation({
       access,
@@ -146,6 +154,12 @@ describe("OpenAI API conversation", () => {
     };
     await expect(
       continueGeminiApiConversation({ ...secondInput, engine: "gemini_api" }),
+    ).rejects.toMatchObject({ kind: "rejected" });
+    await expect(
+      continueGeminiApiConversation({
+        ...secondInput,
+        price: { ...rates, route: { model, provider: "openai" } },
+      }),
     ).rejects.toMatchObject({ kind: "rejected" });
     const second = await continueGeminiApiConversation(secondInput);
     expect(isExpectedGeminiApiIdentity(second, engine)).toBe(true);

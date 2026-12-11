@@ -9,6 +9,8 @@ const profiles = new Map([
       provider: "Google AI Studio",
       tool: "google_search",
       rate: "0.014",
+      promptRate: "0.00000075",
+      completionRate: "0.00000375",
     },
   ],
   [
@@ -18,6 +20,8 @@ const profiles = new Map([
       provider: "OpenAI",
       tool: "web_search",
       rate: "0.01",
+      promptRate: "0.00000025",
+      completionRate: "0.000002",
     },
   ],
 ]);
@@ -61,8 +65,8 @@ createServer(async (req, res) => {
             status: 0,
             native_tools: { "openrouter:web_search": { type: profile.tool } },
             pricing: {
-              prompt: "0.00000025",
-              completion: "0.000002",
+              prompt: profile.promptRate,
+              completion: profile.completionRate,
               web_search: profile.rate,
               request: "0",
             },

@@ -11,7 +11,10 @@ import {
   type geminiDiagnosticInput,
   type openRouterDiagnosticInput,
 } from "@/types/schemas/gemini-diagnostic";
-import { getGeminiApiPricing } from "../providers/geminiApiConversation";
+import {
+  continuationLimits,
+  getGeminiApiPricing,
+} from "../providers/geminiApiConversation";
 import { activeAiPrompts } from "./aiVisibilityConfiguration";
 import { AiVisibilityError } from "./aiVisibilityErrors";
 import { followupQuestion } from "./aiVisibilityFollowupQuestion";
@@ -119,7 +122,12 @@ export async function geminiDiagnostic(
       ...(engine ? { engine } : {}),
     }));
   const projectPrice =
-    engine && access ? await getGeminiApiPricing(access, { engine }) : null;
+    engine && access
+      ? await getGeminiApiPricing(access, {
+          engine,
+          representativeDiagnostic: true,
+        })
+      : null;
   if (!price || (engine && !projectPrice))
     throw new AiVisibilityError(
       "PROVIDER_NOT_CONFIGURED",
@@ -134,6 +142,11 @@ export async function geminiDiagnostic(
       status: "quoted" as const,
       estimatedCostUsd: estimatedMicros / 1e6,
       projectSearchAllowanceUsd: projectPrice?.searchAllowanceUsd ?? 0,
+      ...(projectPrice && {
+        projectContinuationLimits: continuationLimits(
+          projectPrice.representativeDiagnostic,
+        ),
+      }),
     };
   if (estimatedMicros > Math.floor(maxCostUsd * 1e6))
     throw new AiVisibilityError(

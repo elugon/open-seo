@@ -417,5 +417,5 @@ test("both OpenRouter series keep web coverage separate and expose verified expl
 });
 
 test("authenticates, quotes, activates and runs both API series against HTTP fixtures", async () => {
-  await verifyOpenRouterHttpRun(ownerCall);
+  await verifyOpenRouterHttpRun(ownerCall, promptId);
 });

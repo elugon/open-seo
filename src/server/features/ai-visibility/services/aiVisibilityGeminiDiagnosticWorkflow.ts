@@ -287,6 +287,7 @@ export async function runGeminiDiagnostic(
     ) {
       item.reason =
         halt ??
+        second.continuationIssue ??
         "OpenRouter did not confirm a verified explanation from the same model and provider.";
       continue;
     }
