@@ -27,13 +27,39 @@ import {
   type AiTracker,
 } from "@/shared/ai-visibility";
 import { ScheduleField } from "@/client/features/rank-tracking/ScheduleField";
+import { THREE_TIMES_MONTHLY } from "@/shared/ai-visibility-schedule";
 import {
   localScheduleTimeFrom,
   randomScheduleDate,
   withBrowserTimeZone,
+  type LocalScheduleTime,
 } from "@/client/features/rank-tracking/scheduleTime";
 import { AiLoading, AiQueryError, aiMoney, aiVisibilityKey } from "./shared";
 import { FollowupCostDetails, followupCostUsd } from "./FollowupCostDetails";
+
+function reviewScheduleTime(
+  tracker: AiTracker,
+  interval: AiScheduleInterval,
+  selection: LocalScheduleTime,
+  edited: boolean,
+) {
+  if (interval === THREE_TIMES_MONTHLY && tracker.nextCheckAt && !edited) {
+    const savedSlot = new Date(tracker.nextCheckAt);
+    const today = new Date();
+    today.setUTCHours(savedSlot.getUTCHours(), savedSlot.getUTCMinutes(), 0, 0);
+    return {
+      displayedTime: localScheduleTimeFrom(today),
+      scheduleTime: undefined,
+    };
+  }
+  return {
+    displayedTime: selection,
+    scheduleTime:
+      !tracker.enabled || edited || interval !== tracker.scheduleInterval
+        ? withBrowserTimeZone(selection)
+        : undefined,
+  };
+}
 
 const costEstimateQueryOptions = ({
   projectId,
@@ -113,6 +139,12 @@ export function TrackingCostReview({
     ),
   );
   const [scheduleTimeEdited, setScheduleTimeEdited] = useState(false);
+  const schedule = reviewScheduleTime(
+    tracker,
+    scheduleInterval,
+    scheduleTime,
+    scheduleTimeEdited,
+  );
   const estimate = useQuery({
     ...costEstimateQueryOptions({
       projectId,
@@ -135,13 +167,7 @@ export function TrackingCostReview({
             projectId,
             enabled: true,
             scheduleInterval,
-            // An unchanged schedule keeps its next check.
-            scheduleTime:
-              !tracker.enabled ||
-              scheduleTimeEdited ||
-              scheduleInterval !== tracker.scheduleInterval
-                ? withBrowserTimeZone(scheduleTime)
-                : undefined,
+            scheduleTime: schedule.scheduleTime,
           },
         });
         return result.run;
@@ -212,12 +238,10 @@ export function TrackingCostReview({
           <>
             {mode === "schedule" && (
               <ScheduleField
-                allowManual={false}
+                kind="ai"
                 schedule={scheduleInterval}
-                onScheduleChange={(value) => {
-                  if (value !== "manual") setScheduleInterval(value);
-                }}
-                scheduleTime={scheduleTime}
+                onScheduleChange={setScheduleInterval}
+                scheduleTime={schedule.displayedTime}
                 onScheduleTimeChange={(time) => {
                   setScheduleTime(time);
                   setScheduleTimeEdited(true);

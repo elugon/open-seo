@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { aiScheduleLabel } from "@/shared/ai-visibility-schedule";
 import type { BillingCustomerContext } from "@/server/billing/subscription";
 import type { AiVisibilityService } from "@/server/features/ai-visibility/services/AiVisibilityService";
 import { AiVisibilityError } from "@/server/features/ai-visibility/services/aiVisibilityErrors";
@@ -262,7 +263,7 @@ export const estimateAiVisibilityCostTool = defineAiTool({
   output: aiCostOutput,
   readOnly: true,
   description:
-    "Estimate what AI visibility checks cost, without collecting answers: one scheduled check, a one-off check, and a month of a daily, weekly, or monthly schedule. Pass patch to price proposed settings, or promptIds to price only those prompts. When follow-ups are enabled, the quote includes their planned provider units and USD cost. Gemini API and OpenAI API costs are shown separately when enabled on the tracker or in the proposal. costUsd prices each scheduled check; runNowCostUsd prices a one-off check, which collects live answers sooner at a higher price. Uses no credits. To run a one-off check, pass runNowCostUsd to run_ai_visibility_check as maxCostUsd.",
+    "Estimate what AI visibility checks cost, without collecting answers: one scheduled check, a one-off check, and a month at the selected cadence. Pass patch to price proposed settings, or promptIds to price only those prompts. When follow-ups are enabled, the quote includes their planned provider units and USD cost. Gemini API and OpenAI API costs are shown separately when enabled on the tracker or in the proposal. costUsd prices each scheduled check; runNowCostUsd prices a one-off check, which collects live answers sooner at a higher price. Uses no credits. To run a one-off check, pass runNowCostUsd to run_ai_visibility_check as maxCostUsd.",
   execute: (s, a) => s.estimateCost(a),
   summarize: (d) =>
     `${d.observations} initial answers${d.followupCount ? ` and ${d.followupCount} follow-ups` : ""}: $${d.costUsd.toFixed(4)} (${d.costCredits} credits) per scheduled check, $${d.runNowCostUsd.toFixed(4)} (${d.runNowCostCredits} credits) to run now. Estimate on the ${d.scheduleInterval} schedule: $${d.monthlyCostUsd.toFixed(2)}/month (${d.checksPerMonth} ${d.checksPerMonth === 1 ? "check" : "checks"}).${d.geminiApi?.estimatedUsd != null ? ` Gemini API estimate: $${d.geminiApi.estimatedUsd.toFixed(6)}, including search.` : ""}${d.openaiApi?.estimatedUsd != null ? ` OpenAI API estimate: $${d.openaiApi.estimatedUsd.toFixed(6)}, including search.` : ""}${d.warnings.length ? ` Warnings: ${d.warnings.join("; ")}` : ""}`,
@@ -278,10 +279,10 @@ export const setAiVisibilityScheduleTool = defineAiTool({
   readOnly: false,
   openWorld: true,
   description:
-    "Turn AI visibility tracking on at a daily, weekly, or monthly cadence, change the cadence or run time, or pause future checks. An enabled schedule spends credits on every check, and checks stop when credits run out. The first enable queues one baseline check when its cost is approved and returns that run. Read that run instead of buying another check. Pausing lets a running check finish. For what a check costs, use estimate_ai_visibility_cost; for a one-off check now, use run_ai_visibility_check.",
+    "Set or change the cadence and time of AI visibility tracking, or pause future checks. An enabled schedule spends credits on every check, and checks stop when credits run out. Saving three_times_monthly waits for its first scheduled slot. Other cadences may queue a baseline check when no scheduled history exists and its cost is approved. Pausing lets a running check finish. For what a check costs, use estimate_ai_visibility_cost; for a one-off check now, use run_ai_visibility_check.",
   execute: (s, a, b) => s.setSchedule(a, b),
   summarize: (d) =>
-    `AI tracking ${d.state.tracker?.enabled ? `enabled ${d.state.tracker.scheduleInterval}, next check ${d.state.tracker.nextCheckAt}` : "paused"}.${d.run ? ` Run ${d.run.id}: ${d.run.completed}/${d.run.expected} completed.${followupProgress(d.run)} ${runNextAction(d.run)}` : d.state.tracker?.enabled && d.state.tracker.lastSkipReason === "INSUFFICIENT_CREDITS" ? " No baseline check ran because the account is out of credits, and scheduled checks are skipped until credits are added." : d.state.tracker?.enabled && d.state.tracker.lastSkipReason === "COST_LIMIT_EXCEEDED" ? " The live baseline was skipped because it exceeded the approved limit." : ""}`,
+    `AI tracking ${d.state.tracker?.enabled ? `enabled (${aiScheduleLabel(d.state.tracker.scheduleInterval)}), next check ${d.state.tracker.nextCheckAt}` : "paused"}.${d.run ? ` Run ${d.run.id}: ${d.run.completed}/${d.run.expected} completed.${followupProgress(d.run)} ${runNextAction(d.run)}` : d.state.tracker?.enabled && d.state.tracker.lastSkipReason === "INSUFFICIENT_CREDITS" ? " No baseline check ran because the account is out of credits, and scheduled checks are skipped until credits are added." : d.state.tracker?.enabled && d.state.tracker.lastSkipReason === "COST_LIMIT_EXCEEDED" ? " The live baseline was skipped because it exceeded the approved limit." : ""}`,
 });
 export const runAiVisibilityCheckTool = defineAiTool({
   name: "run_ai_visibility_check",

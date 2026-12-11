@@ -1,5 +1,9 @@
 import { z } from "zod";
 import { AI_PROMPT_LIMIT } from "@/shared/ai-visibility";
+import {
+  AI_SCHEDULE_INTERVALS,
+  THREE_TIMES_MONTHLY_DAYS,
+} from "@/shared/ai-visibility-schedule";
 import { scheduleTimeSchema } from "./schedule-time";
 
 const trackingEngineSchema = z.enum([
@@ -24,10 +28,10 @@ export const aiEngineSchema = z.enum([
 ]);
 export const aiProjectSchema = z.object({ projectId: z.string().uuid() });
 const topicSchema = z.string().trim().min(1).max(100);
-const scheduleIntervalSchema = z
-  .enum(["daily", "weekly", "monthly"])
+export const aiScheduleIntervalSchema = z
+  .enum(AI_SCHEDULE_INTERVALS)
   .describe(
-    "How often scheduled tracking runs. Monthly runs on the last day of the month.",
+    `How often scheduled tracking runs. Monthly runs on the last day of the month. three_times_monthly runs on UTC days ${THREE_TIMES_MONTHLY_DAYS.join(", ")}.`,
   );
 export const aiTrackerPatchSchema = z.object({
   followupsEnabled: z.boolean().optional(),
@@ -113,7 +117,7 @@ export const saveAiTrackerSchema = aiProjectSchema.extend(
   aiTrackerPatchSchema.shape,
 );
 export const estimateAiCostSchema = aiProjectSchema.extend({
-  scheduleInterval: scheduleIntervalSchema
+  scheduleInterval: aiScheduleIntervalSchema
     .optional()
     .describe(
       "Cadence for the monthly cost estimate. Defaults to the saved schedule, or weekly.",
@@ -125,7 +129,7 @@ export const estimateAiCostSchema = aiProjectSchema.extend({
 });
 export const setAiScheduleSchema = aiProjectSchema.extend({
   enabled: z.boolean(),
-  scheduleInterval: scheduleIntervalSchema
+  scheduleInterval: aiScheduleIntervalSchema
     .optional()
     .describe(
       "Cadence when enabling. Defaults to the saved schedule, or weekly. Ignored when pausing.",

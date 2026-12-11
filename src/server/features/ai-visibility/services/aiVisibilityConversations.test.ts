@@ -1,4 +1,4 @@
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import { AiVisibilityConversationRepository as conversations } from "../repositories/aiVisibilityConversationRepository";
 import { AiVisibilityRepository as repo } from "../repositories/AiVisibilityRepository";
@@ -58,6 +58,8 @@ beforeEach(async () => {
     status: async () => ({ status: "running" }),
   });
 });
+
+afterEach(() => vi.useRealTimers());
 
 async function seedLegacyRun() {
   const config = await repo.getConfiguration(projectId);
@@ -147,6 +149,60 @@ it("plans 75 DataForSEO observations even if the old tracker had explanations en
   expect(planned.every((row) => row.methodology === null)).toBe(true);
   expect(await getRunConversationCosts(run.id)).toBeNull();
 });
+
+it.each([
+  {
+    scenario: "a slot missed while paused",
+    enabled: false,
+    previous: "2026-12-01T06:43:00.000Z",
+    next: "2026-12-21T06:43:00.000Z",
+  },
+  {
+    scenario: "a paused slot at the time of reactivation",
+    enabled: false,
+    previous: "2026-12-11T06:43:00.000Z",
+    next: "2026-12-21T06:43:00.000Z",
+  },
+  {
+    scenario: "a future slot on a paused tracker",
+    enabled: false,
+    previous: "2026-12-21T06:43:00.000Z",
+    next: "2026-12-21T06:43:00.000Z",
+  },
+  {
+    scenario: "a due slot on an active tracker",
+    enabled: true,
+    previous: "2026-12-01T06:43:00.000Z",
+    next: "2026-12-01T06:43:00.000Z",
+  },
+])(
+  "sets the next slot for $scenario without starting a baseline",
+  async ({ enabled, previous, next }) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-11T06:43:00.000Z"));
+    const tracker = await repo.getTracker(projectId);
+    if (!tracker) throw new Error("Missing test tracker");
+    await repo.updateTracker(tracker.id, {
+      enabled,
+      scheduleInterval: "three_times_monthly",
+      nextCheckAt: previous,
+    });
+
+    const result = await setSchedule({ projectId, enabled: true }, customer);
+
+    expect(result).toMatchObject({
+      state: {
+        tracker: {
+          enabled: true,
+          scheduleInterval: "three_times_monthly",
+          nextCheckAt: next,
+        },
+      },
+      run: null,
+    });
+    expect(workflow.create).not.toHaveBeenCalled();
+  },
+);
 
 it("saves the approved schedule when only the live baseline exceeds the retired cap", async () => {
   await testDb.client.execute(

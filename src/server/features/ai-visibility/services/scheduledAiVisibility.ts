@@ -4,7 +4,7 @@ import { AiVisibilityRepository as repo } from "../repositories/AiVisibilityRepo
 import { AiVisibilityError } from "./aiVisibilityErrors";
 import { aiScope } from "./aiVisibilityConfiguration";
 import { startRun } from "./aiVisibilityRuns";
-import { computeNextCheckAt } from "@/shared/rank-tracking";
+import { computeNextAiCheckAt } from "@/shared/ai-visibility-schedule";
 
 // Answers admitted per tick. Like rank tracking's task-unit budget, it keeps
 // task_get polling under DataForSEO's 2,000 requests a minute; the first start
@@ -43,7 +43,7 @@ export async function runScheduledAiVisibility() {
         trackerId: tracker.id,
         observedNextCheckAt,
         values: {
-          nextCheckAt: computeNextCheckAt(
+          nextCheckAt: computeNextAiCheckAt(
             tracker.scheduleInterval,
             observedNextCheckAt,
           ),

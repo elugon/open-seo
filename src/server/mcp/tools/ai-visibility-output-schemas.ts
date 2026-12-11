@@ -1,6 +1,9 @@
 import { aiFollowupProviderSchema as followupProvider } from "@/types/schemas/ai-visibility";
 import { z } from "zod";
-import { aiEngineSchema as engine } from "@/types/schemas/ai-visibility";
+import {
+  aiEngineSchema as engine,
+  aiScheduleIntervalSchema,
+} from "@/types/schemas/ai-visibility";
 import { optionalMetaOutputSchema } from "@/server/mcp/output-schemas";
 export { aiTrendOutput } from "./ai-visibility-trend-output";
 
@@ -89,7 +92,7 @@ export const aiTrackerOutput = z.looseObject({
       openaiApiMaxCostUsd: money.nullable().optional(),
       locationCode: count,
       languageCode: text,
-      scheduleInterval: text,
+      scheduleInterval: aiScheduleIntervalSchema,
       nextCheckAt: nullableText,
       lastSkipReason: nullableText,
       createdAt: text,
@@ -155,7 +158,7 @@ export const aiCostOutput = z.looseObject({
   costCredits: money,
   runNowCostUsd: money,
   runNowCostCredits: money,
-  scheduleInterval: text,
+  scheduleInterval: aiScheduleIntervalSchema,
   checksPerMonth: count,
   monthlyCostUsd: money,
   currency: z.literal("USD"),

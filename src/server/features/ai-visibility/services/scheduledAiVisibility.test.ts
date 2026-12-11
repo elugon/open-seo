@@ -1,4 +1,4 @@
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { projects } from "@/db/schema";
 import { AiVisibilityRepository as repo } from "../repositories/AiVisibilityRepository";
 import { runScheduledAiVisibility } from "./scheduledAiVisibility";
@@ -71,6 +71,37 @@ beforeEach(async () => {
     domain: "paused.example",
   });
 });
+
+afterEach(() => vi.useRealTimers());
+
+it.each([
+  ["2026-02-01", "2026-02-02", "2026-02-11"],
+  ["2026-02-11", "2026-02-12", "2026-02-21"],
+  ["2026-12-11", "2026-12-29", "2027-01-01"],
+])(
+  "claims one run due on %s and advances from %s to %s",
+  async (previous, today, next) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(`${today}T11:00:00Z`));
+    await dueTracker("project", false);
+    const tracker = await repo.getTracker("project");
+    if (!tracker) throw new Error("Missing test tracker");
+    await repo.updateTracker(tracker.id, {
+      scheduleInterval: "three_times_monthly",
+      nextCheckAt: `${previous}T06:43:00.000Z`,
+    });
+
+    await runScheduledAiVisibility();
+    await runScheduledAiVisibility();
+
+    expect((await repo.getTracker("project"))?.nextCheckAt).toBe(
+      `${next}T06:43:00.000Z`,
+    );
+    expect(await repo.listRuns("project")).toMatchObject([
+      { trigger: "scheduled", status: "queued" },
+    ]);
+  },
+);
 
 it("moves every due tracker on, including one whose check cannot start", async () => {
   await dueTracker("paused-project", true);

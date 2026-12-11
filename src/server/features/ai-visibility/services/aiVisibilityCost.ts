@@ -19,7 +19,10 @@ import {
   AUTUMN_SEO_DATA_CREDITS_PER_USD,
   creditsForProviderUsd,
 } from "@/shared/billing";
-import { scheduledChecksPerMonth } from "@/shared/rank-tracking";
+import {
+  aiScheduleLabel,
+  aiScheduledChecksPerMonth,
+} from "@/shared/ai-visibility-schedule";
 import type { EstimateAiCostInput } from "@/types/schemas/ai-visibility";
 import { projectPatch } from "./aiVisibilityMutation";
 import { hasDataforseoAccess } from "@/server/lib/provider-access";
@@ -263,7 +266,7 @@ export async function estimateCost(
   const liveEngines = scope.engines.filter(aiEngineUsesModelApi);
   const scheduleInterval =
     input.scheduleInterval ?? current?.tracker.scheduleInterval ?? "weekly";
-  const checksPerMonth = scheduledChecksPerMonth(scheduleInterval);
+  const checksPerMonth = aiScheduledChecksPerMonth(scheduleInterval);
   const describeApi = (engine: DiagnosticApiEngine, api: typeof geminiApi) =>
     api
       ? {
@@ -328,7 +331,7 @@ export async function estimateCost(
         : followupsEnabled || geminiApi || openaiApi
           ? "Self-hosted: estimates use your provider unit prices. OpenSEO credits are not used."
           : "Self-hosted: cost estimates your own DataForSEO account charges. OpenSEO credits are not used.",
-      `${geminiApi || openaiApi ? "API conversations are estimated separately from regular answers." : "One fresh answer per prompt and engine."} The ${scheduleInterval} estimate assumes ${checksPerMonth} ${checksPerMonth === 1 ? "check" : "checks"} per month.`,
+      `${geminiApi || openaiApi ? "API conversations are estimated separately from regular answers." : "One fresh answer per prompt and engine."} The estimate for "${aiScheduleLabel(scheduleInterval)}" assumes ${checksPerMonth} ${checksPerMonth === 1 ? "check" : "checks"} per month.`,
       ...(liveEngines.length
         ? [
             `${liveEngines.map((e) => AI_ENGINE_LABELS[e]).join(" and ")} ${liveEngines.length === 1 ? "uses" : "use"} live API pricing, which costs more per answer.`,

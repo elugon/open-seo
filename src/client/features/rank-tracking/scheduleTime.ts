@@ -1,8 +1,11 @@
 import { parseDbTimestamp } from "@/client/lib/db-timestamp";
-import type {
-  RankCheckScheduleTime,
-  RankTrackingConfig,
-} from "@/types/schemas/rank-tracking";
+import type { RankCheckScheduleTime } from "@/types/schemas/rank-tracking";
+import {
+  THREE_TIMES_MONTHLY,
+  THREE_TIMES_MONTHLY_DAYS,
+  type AiScheduleInterval,
+} from "@/shared/ai-visibility-schedule";
+import { scheduleTimeInUtc } from "@/shared/rank-tracking";
 
 export const WEEKDAYS = [
   "Sunday",
@@ -70,9 +73,16 @@ export function browserTimeZoneLabel(): string {
 }
 
 export function describeSchedule(
-  interval: Exclude<RankTrackingConfig["scheduleInterval"], "manual">,
+  interval: AiScheduleInterval,
   time: LocalScheduleTime,
 ): string {
+  if (interval === THREE_TIMES_MONTHLY) {
+    const utc = scheduleTimeInUtc(withBrowserTimeZone(time), Date.now());
+    const hhmm = [utc.hour, utc.minute]
+      .map((part) => String(part).padStart(2, "0"))
+      .join(":");
+    return `Runs on days ${THREE_TIMES_MONTHLY_DAYS.join(", ")} of each month at ${hhmm} UTC`;
+  }
   const date = nextLocalOccurrence(time);
   const localTime = date.toLocaleTimeString([], {
     hour: "numeric",
