@@ -18,6 +18,8 @@ export const localRankTrackers = sqliteTable(
       .notNull()
       .references(() => projects.id, { onDelete: "cascade" }),
     title: text("title").notNull(),
+    alias: text("alias"),
+    archivedAt: text("archived_at"),
     address: text("address"),
     cid: text("cid"),
     placeId: text("place_id"),
@@ -75,6 +77,12 @@ export const localRankChecks = sqliteTable(
   },
   (t) => [
     index("local_rank_checks_tracker_created_idx").on(t.trackerId, t.createdAt),
+    index("local_checks_history_idx").on(
+      t.projectId,
+      t.trackerId,
+      t.createdAt,
+      t.id,
+    ),
     uniqueIndex("local_rank_checks_one_active_idx")
       .on(t.trackerId)
       .where(sql`${t.status} IN ('queued', 'running')`),
@@ -196,5 +204,34 @@ export const localRankResults = sqliteTable(
     ),
     // Deleting a scan's businesses cascades through this column.
     index("local_rank_results_business_idx").on(t.businessId),
+  ],
+);
+
+// A missing row identifies a pre-snapshot check. Never guess its configuration
+// from the current office when comparing historical measurements.
+export const localRankConfigs = sqliteTable("local_rank_configs", {
+  checkId: text("check_id")
+    .primaryKey()
+    .references(() => localRankChecks.id, { onDelete: "cascade" }),
+  latitude: real("latitude").notNull(),
+  longitude: real("longitude").notNull(),
+  gridSize: integer("grid_size").notNull(),
+  spacingKm: real("spacing_km").notNull(),
+  zoom: integer("zoom").notNull(),
+  languageCode: text("language_code").notNull(),
+  device: text("device", { enum: ["mobile"] }).notNull(),
+  depth: integer("depth").notNull(),
+});
+
+export const localRankRivals = sqliteTable(
+  "local_rank_rivals",
+  {
+    trackerId: text("tracker_id")
+      .notNull()
+      .references(() => localRankTrackers.id, { onDelete: "cascade" }),
+    identity: text("identity").notNull(),
+  },
+  (t) => [
+    uniqueIndex("local_rank_rival_identity_idx").on(t.trackerId, t.identity),
   ],
 );

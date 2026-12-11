@@ -1,3 +1,4 @@
+import { OPEN_MAP_ORIGIN } from "./open-map-origin";
 // The report sandbox lives here so the two halves cannot drift: the header
 // `/r/<reportId>` serves, and the `sandbox` attribute the in-app viewer puts on
 // the iframe pointing at that same document. A report is a full HTML document
@@ -28,12 +29,14 @@ export const REPORT_IFRAME_SANDBOX = `allow-scripts ${SANDBOX}`;
 // tiles, and the copyright line Google requires under them, both come through
 // /report-map (see report-map.ts). Nothing in a report can run a fetch; only
 // the widget script can.
-const CSP_TAIL =
-  "default-src 'none'; style-src 'unsafe-inline'; img-src data: 'self'; font-src data:; connect-src 'self'; form-action 'none'; base-uri 'none'; object-src 'none'; frame-ancestors 'self'";
+function cspTail(openMap = false) {
+  const maps = openMap ? ` ${OPEN_MAP_ORIGIN}; worker-src blob:` : "";
+  return `default-src 'none'; style-src 'unsafe-inline'; img-src data: 'self'; font-src data:; connect-src 'self'${maps}; form-action 'none'; base-uri 'none'; object-src 'none'; frame-ancestors 'self'`;
+}
 
 // A report's own JavaScript never runs: with no `script-src`,
 // `default-src 'none'` blocks every script.
-export const REPORT_CSP = `sandbox ${SANDBOX}; ${CSP_TAIL}`;
+export const REPORT_CSP = `sandbox ${SANDBOX}; ${cspTail()}`;
 
 /**
  * The widget bundle built from src/report-widgets by
@@ -75,14 +78,19 @@ export const PRINT_SCRIPT_SHA256 =
  * withPrintScript.
  */
 export function reportCsp(
-  options: { nonce?: string; print?: boolean } = {},
+  options: { nonce?: string; print?: boolean; openMap?: boolean } = {},
 ): string {
   const sources: string[] = [];
   if (options.nonce) sources.push(`'nonce-${options.nonce}'`);
   if (options.print) sources.push(`'sha256-${PRINT_SCRIPT_SHA256}'`);
   if (sources.length === 0) return REPORT_CSP;
   const modals = options.print ? " allow-modals" : "";
-  return `sandbox allow-scripts ${SANDBOX}${modals}; script-src ${sources.join(" ")}; ${CSP_TAIL}`;
+  // Only trusted vector widgets create a blob worker. Never allow scripts,
+  // frames, images, or arbitrary connections from the tile host.
+  const tail = cspTail(
+    Boolean(options.openMap && options.nonce && !options.print),
+  );
+  return `sandbox allow-scripts ${SANDBOX}${modals}; script-src ${sources.join(" ")}; ${tail}`;
 }
 
 /**
@@ -149,17 +157,25 @@ export function reportDocumentResponse(
     noindex?: boolean;
     /** From createReportMapGrants: let the rank-grid widget draw its maps. */
     mapGrants?: string[];
+    openMap?: boolean;
   },
 ): Response {
   // The widget only loads where it has a map to draw.
   const mapGrants = options.mapGrants ?? [];
-  const nonce = mapGrants.length > 0 ? crypto.randomUUID() : undefined;
+  const nonce =
+    !options.print && (options.openMap || mapGrants.length > 0)
+      ? crypto.randomUUID()
+      : undefined;
   const document = nonce ? withWidgetScript(html, nonce, mapGrants) : html;
   return new Response(options.print ? withPrintScript(document) : document, {
     status: 200,
     headers: {
       "Content-Type": "text/html; charset=utf-8",
-      "Content-Security-Policy": reportCsp({ nonce, print: options.print }),
+      "Content-Security-Policy": reportCsp({
+        nonce,
+        print: options.print,
+        openMap: options.openMap,
+      }),
       // The sandbox allows popups to escape, so a link in a report opens a
       // real page that would otherwise keep a handle on this tab and be able
       // to navigate it. COOP severs that handle. Ignored when framed, which is

@@ -1,127 +1,333 @@
 import { useQuery } from "@tanstack/react-query";
-import {
-  getLocalScan,
-  type getLocalTracker,
-} from "@/serverFunctions/local-seo";
-import { QueryError } from "@/client/components/QueryState";
+import { getLocalScan } from "@/serverFunctions/local-seo";
 import { Button } from "@/client/components/ui/button";
-import { Card } from "@/client/components/ui/card";
+import { EmptyState } from "@/client/components/EmptyState";
+import { SkeletonCard } from "@/client/components/SkeletonPresets";
 import {
-  buildLocalGrid,
   isLocalScanActive,
-  LocalPointStatus,
+  localAreaLabel,
+  LocalScanStatus,
 } from "@/shared/local-seo";
-import { LocalRankGrid, type LocalGridDisplayPoint } from "./LocalRankGrid";
-import { LocalPointResults } from "./LocalPointResults";
 import type { LocalSeoSearch } from "@/types/schemas/local-seo-search";
+import { RankingMap } from "./LocalRankGrid";
+import { LocalEvolution } from "./LocalEvolution";
+import { useDistanceUnit } from "./useDistanceUnit";
+import { LocalCompetitors } from "./LocalCompetitors";
+import { LocalKeywordsTable, latestKeywordScan } from "./LocalKeywordsTable";
+import {
+  localDate,
+  localStatusLabel,
+  type LocalTrackerData,
+  type LocalScanData,
+} from "./localDisplay";
 
-type TrackerData = Awaited<ReturnType<typeof getLocalTracker>>;
-
-export function LocalKeywordMap({
-  projectId,
-  tracker,
-  keyword,
-  selectedScan,
-  historical,
-  search,
-  onSearchChange,
-}: {
-  projectId: string;
-  tracker: TrackerData["tracker"];
-  keyword: TrackerData["keywords"][number];
-  selectedScan: TrackerData["scans"][number] | undefined;
-  historical: boolean;
-  search: LocalSeoSearch;
-  onSearchChange: (search: LocalSeoSearch) => void;
-}) {
-  const query = useQuery({
-    queryKey: ["localSeo", projectId, "scan", selectedScan?.id],
+function useLocalScan(
+  projectId: string,
+  trackerId: string,
+  scanId: string | undefined,
+) {
+  return useQuery({
+    queryKey: ["localSeo", projectId, "scan", trackerId, scanId],
     queryFn: () =>
-      getLocalScan({ data: { projectId, scanId: selectedScan!.id } }),
-    enabled: Boolean(selectedScan),
+      getLocalScan({ data: { projectId, trackerId, scanId: scanId! } }),
+    enabled: !!scanId,
+    retry: false,
     refetchInterval: (state) =>
       state.state.data && isLocalScanActive(state.state.data.scan.status)
         ? 4000
         : false,
   });
-  const data = query.data;
-  const points: LocalGridDisplayPoint[] =
-    data?.points ??
-    buildLocalGrid(tracker, tracker.gridSize, tracker.spacingKm).map(
-      (point) => ({
-        ...point,
-        id: `${point.row}-${point.col}`,
-        status: LocalPointStatus.Pending,
-        rank: null,
-        resultsCount: null,
-      }),
-    );
-  // Points are in row-major order around an odd-width grid.
-  const middle = points[Math.floor(points.length / 2)];
-  const point = points.find((row) => row.id === search.point) ?? middle;
+}
+
+function DatePicker({
+  label,
+  scans,
+  value,
+  external,
+  onChange,
+}: {
+  label: string;
+  scans: LocalTrackerData["scans"];
+  value: string | undefined;
+  external?: LocalScanData;
+  onChange: (id: string) => void;
+}) {
   return (
-    <div className="space-y-3 border-t border-border p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="space-y-1">
-          <h3 className="text-sm font-semibold">{keyword.keyword}</h3>
-          <p className="text-xs text-muted-foreground">
-            {selectedScan
-              ? `${historical ? "Saved check" : "Latest check"} · ${new Date(selectedScan.createdAt).toLocaleString()}`
-              : "Not checked yet"}
-          </p>
+    <label className="min-w-0 space-y-1 text-xs text-muted-foreground">
+      {label}
+      <select
+        value={value ?? ""}
+        onChange={(event) => onChange(event.target.value)}
+        className="block h-10 w-full min-w-0 rounded-lg border border-input bg-background px-2 text-sm text-foreground"
+      >
+        {!value && <option value="">Sin medición</option>}
+        {value && !scans.some((scan) => scan.id === value) && (
+          <option value={value}>
+            {external ? localDate(external.scan.createdAt) : "Fecha solicitada"}
+          </option>
+        )}
+        {scans.map((scan) => (
+          <option key={scan.id} value={scan.id}>
+            {localDate(scan.createdAt)}
+            {scan.status === LocalScanStatus.Completed
+              ? ""
+              : " · " + localStatusLabel[scan.status]}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+type MapProps = {
+  projectId: string;
+  data: LocalTrackerData;
+  search: LocalSeoSearch;
+  onSearchChange: (search: LocalSeoSearch) => void;
+  onManage?: () => void;
+  hasMore: boolean;
+  loadingMore: boolean;
+  loadMore: () => void;
+};
+function useSelection({ projectId, data, search }: MapProps) {
+  const { tracker, keywords, archivedKeywords, scans } = data;
+
+  const choices = [...keywords, ...archivedKeywords];
+  const keyword = search.keyword
+    ? choices.find((k) => k.id === search.keyword)
+    : choices[0];
+  const history = search.view === "history";
+  const rivals = search.view === "competitors";
+  const dates = scans.filter((scan) => scan.keywordId === keyword?.id);
+  const selectedId =
+    search.scan ?? (keyword && latestKeywordScan(dates, keyword.id)?.id);
+  const current = useLocalScan(projectId, tracker.id, selectedId);
+  const selected = current.data;
+  const earlier = dates.filter(
+    (scan) =>
+      scan.id !== selectedId &&
+      selected &&
+      scan.createdAt < selected.scan.createdAt &&
+      !isLocalScanActive(scan.status),
+  );
+  const previousId =
+    search.compare ?? earlier.find((scan) => scan.summary?.completed)?.id;
+  const previous = useLocalScan(
+    projectId,
+    tracker.id,
+    history || rivals ? previousId : undefined,
+  );
+  const previousData = previous.data;
+  const invalid =
+    !!(search.keyword && !keyword) ||
+    current.isError ||
+    (selected && selected.scan.keywordId !== keyword?.id) ||
+    ((history || rivals) &&
+      (previous.isError ||
+        (previousData &&
+          (previousData.scan.keywordId !== keyword?.id ||
+            (!selected && !current.isPending) ||
+            (selected &&
+              previousData.scan.createdAt >= selected.scan.createdAt)))));
+
+  const loading =
+    (selectedId && current.isPending) ||
+    ((history || rivals) && previousId && previous.isPending);
+  return {
+    tracker,
+    choices,
+    keyword,
+    history,
+    rivals,
+    dates,
+    selectedId,
+    selected,
+    earlier,
+    previousId,
+    previousData,
+    invalid,
+    loading,
+  };
+}
+export function LocalKeywordMap(props: MapProps) {
+  const {
+    projectId,
+    data,
+    search,
+    onSearchChange,
+    onManage,
+    hasMore,
+    loadingMore,
+    loadMore,
+  } = props;
+  const {
+    tracker,
+    choices,
+    keyword,
+    history,
+    rivals,
+    dates,
+    selectedId,
+    selected,
+    earlier,
+    previousId,
+    previousData,
+    invalid,
+    loading,
+  } = useSelection(props);
+  const unit = useDistanceUnit();
+  const onKeyword = (keywordId: string, scan?: string) =>
+    onSearchChange({ view: search.view, keyword: keywordId, scan });
+  const onPoint = (point: string) =>
+    onSearchChange({
+      ...search,
+      keyword: keyword?.id,
+      scan: selectedId,
+      point,
+    });
+  const onCompare = (compare: string) =>
+    onSearchChange({
+      ...search,
+      keyword: keyword?.id,
+      scan: selectedId,
+      compare,
+    });
+  const table = (
+    <LocalKeywordsTable
+      data={history ? { ...data, keywords: choices } : data}
+      history={history}
+      selectedKeywordId={keyword?.id}
+      selectedScanId={selectedId}
+      onSelect={(id, scan) => onSearchChange({ keyword: id, scan })}
+      onManage={onManage}
+    />
+  );
+  if (!choices.length && !search.scan && !search.keyword) return table;
+
+  return (
+    <>
+      <div className="flex flex-wrap items-end gap-3">
+        <div className="grid min-w-0 grow gap-3 sm:grid-cols-[minmax(12rem,1fr)_minmax(13rem,auto)] xl:flex xl:flex-wrap">
+          <label className="min-w-0 space-y-1 text-xs text-muted-foreground xl:w-72">
+            Palabra clave
+            <select
+              value={keyword?.id ?? ""}
+              onChange={(event) => onKeyword(event.target.value)}
+              className="block h-10 w-full rounded-lg border border-input bg-background px-2 text-sm text-foreground"
+            >
+              {!keyword && <option value="">No disponible</option>}
+              {choices.map((k) => (
+                <option value={k.id} key={k.id}>
+                  {k.keyword}
+                  {k.archivedAt ? " · Archivada" : ""}
+                </option>
+              ))}
+            </select>
+          </label>
+          {(dates.length > 0 || selectedId) && (
+            <DatePicker
+              label={history || rivals ? "Hasta" : "Fecha de medición"}
+              scans={dates}
+              value={selectedId}
+              external={selected}
+              onChange={(id) => keyword && onKeyword(keyword.id, id)}
+            />
+          )}
+          {(history || rivals) && selected && (
+            <DatePicker
+              label="Comparar con"
+              scans={earlier}
+              value={previousId}
+              external={previousData}
+              onChange={onCompare}
+            />
+          )}
         </div>
-        {historical && (
+        {hasMore && (
+          <Button variant="outline" pending={loadingMore} onClick={loadMore}>
+            Cargar fechas anteriores
+          </Button>
+        )}
+        {(history || rivals) && earlier.length > 1 && !hasMore && (
           <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => onSearchChange({ keyword: keyword.id })}
+            variant="outline"
+            onClick={() => onCompare(earlier[earlier.length - 1].id)}
           >
-            Back to latest
+            Desde la primera
           </Button>
         )}
       </div>
-      {data?.scan.error && <QueryError fallback={data.scan.error} />}
-      {query.isError && (
-        <QueryError
-          error={query.error}
-          fallback="Failed to load ranking results."
-          onRetry={() => void query.refetch()}
+      {selected && !invalid && (
+        <p className="text-xs text-muted-foreground">
+          Área medida ·{" "}
+          {selected.config
+            ? localAreaLabel(selected.config, unit)
+            : `${selected.points.length} puntos · Configuración histórica no disponible`}
+        </p>
+      )}
+      {invalid ? (
+        <EmptyState
+          kind="error"
+          title="Medición no disponible"
+          description="La selección no pertenece a esta oficina o palabra clave, no se ha podido cargar o las fechas no son válidas."
+          action={
+            <Button
+              variant="outline"
+              onClick={() => onSearchChange({ view: search.view })}
+            >
+              Volver a la última
+            </Button>
+          }
+        />
+      ) : loading ? (
+        <SkeletonCard />
+      ) : (history || rivals) && !selected ? (
+        <EmptyState
+          title="Aún no hay mediciones"
+          description={
+            hasMore
+              ? "Busca esta palabra en las fechas anteriores."
+              : "La primera medición permitirá consultar los resultados."
+          }
+        />
+      ) : history && selected ? (
+        <LocalEvolution
+          projectId={projectId}
+          current={selected}
+          previous={previousData}
+          scans={dates}
+          pointId={search.point}
+          onPoint={onPoint}
+        />
+      ) : rivals && selected ? (
+        <LocalCompetitors
+          projectId={projectId}
+          data={data}
+          current={selected}
+          previous={previousData}
+          pointId={search.point}
+          onPoint={onPoint}
+        />
+      ) : (
+        <RankingMap
+          key={selectedId ?? keyword?.id}
+          projectId={projectId}
+          tracker={tracker}
+          current={selected}
+          pointId={search.point}
+          onPoint={onPoint}
         />
       )}
-      <div className="grid auto-rows-[22rem] gap-4 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
-        <LocalRankGrid
-          projectId={projectId}
-          points={points}
-          selectedPointId={point?.id}
-          preview={!data}
-          onSelect={(pointId) => {
-            if (selectedScan && data)
-              onSearchChange({
-                ...search,
-                keyword: keyword.id,
-                scan: selectedScan.id,
-                point: pointId,
-              });
-          }}
-        />
-        {data && selectedScan && point ? (
-          <LocalPointResults
-            point={point}
-            results={data.results.filter(
-              (result) => result.pointId === point.id,
-            )}
-            cid={tracker.cid}
-            placeId={tracker.placeId}
-            center={middle}
-          />
-        ) : (
-          <Card className="justify-center px-6 py-0 shadow-none">
-            <p className="text-center text-sm text-muted-foreground">
-              Run a check to see where this business ranks across the area.
-            </p>
-          </Card>
-        )}
-      </div>
-    </div>
+      {!rivals && (
+        <section className="min-w-0 space-y-2">
+          <h3 className="font-medium">
+            {history
+              ? "Historial de posiciones medias"
+              : "Últimas posiciones por palabra clave"}
+          </h3>
+          {table}
+        </section>
+      )}
+    </>
   );
 }

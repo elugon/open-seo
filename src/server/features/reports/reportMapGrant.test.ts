@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createReportMapGrants,
+  reportMapOptions,
   grantCoversTile,
   verifyReportMapGrant,
 } from "./reportMapGrant";
@@ -84,5 +85,13 @@ describe("report map grants", () => {
     vi.stubEnv("GOOGLE_MAPS_API_KEY", "");
 
     expect(await createReportMapGrants(reportWithGrid)).toEqual([]);
+  });
+
+  it("renders a saved grid without Google credentials or a proxy capability", async () => {
+    vi.stubEnv("GOOGLE_MAPS_API_KEY", "");
+    expect(await reportMapOptions(reportWithGrid)).toEqual({ openMap: true });
+    expect(
+      await reportMapOptions(reportWithGrid.replace("40.458", "999")),
+    ).toEqual({ openMap: false });
   });
 });

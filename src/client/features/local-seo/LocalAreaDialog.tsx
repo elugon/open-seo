@@ -36,6 +36,7 @@ export function LocalAreaDialog({
     center: { latitude: tracker.latitude, longitude: tracker.longitude },
   };
   const save = useMutation({
+    meta: { errorToast: false },
     mutationFn: (value: { area: LocalArea; center: LocalCenter }) =>
       updateLocalArea({
         data: {
@@ -62,12 +63,13 @@ export function LocalAreaDialog({
   });
   return (
     <FormDialog
-      title="Change area"
+      closeLabel="Cerrar"
+      title="Cambiar zona"
       onClose={onClose}
       actions={
         <>
           <Button variant="outline" disabled={save.isPending} onClick={onClose}>
-            Cancel
+            Cancelar
           </Button>
           <form.Subscribe
             selector={(state) => !state.values.area || state.isDefaultValue}
@@ -79,7 +81,7 @@ export function LocalAreaDialog({
                 pending={save.isPending}
                 disabled={disabled}
               >
-                Save area
+                Guardar zona
               </Button>
             )}
           </form.Subscribe>
@@ -91,8 +93,8 @@ export function LocalAreaDialog({
           <form.AppField name="area">
             {(field) => (
               <field.SelectField
-                label="Area to check"
-                description="New checks search this area. Earlier results are kept."
+                label="Zona de medición"
+                description="La nueva zona solo se aplicará a las próximas mediciones. Se conserva el histórico anterior."
                 items={localAreaItems(unit)}
               />
             )}
@@ -115,9 +117,7 @@ export function LocalAreaDialog({
           </form.Subscribe>
         </form.Form>
       </form.AppForm>
-      {save.isError && (
-        <QueryError error={save.error} fallback="Could not save this area." />
-      )}
+      {save.isError && <QueryError fallback="No se pudo guardar la zona." />}
     </FormDialog>
   );
 }

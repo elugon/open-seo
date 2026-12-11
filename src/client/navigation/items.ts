@@ -42,7 +42,7 @@ const projectNavItems = [
   },
   {
     to: "/p/$projectId/local-seo" as const,
-    label: "Local SEO",
+    label: "SEO local",
     icon: MapPin,
   },
   {

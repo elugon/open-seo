@@ -31,6 +31,7 @@ type Props = {
   placeholder?: string;
   id?: string;
   invalid?: boolean;
+  language?: "en" | "es";
 };
 
 function useDebounce<T>(value: T, delayMs: number): T {
@@ -42,7 +43,10 @@ function useDebounce<T>(value: T, delayMs: number): T {
   return debounced;
 }
 
-function useSerpLocationSearch(countryCode: string) {
+function useSerpLocationSearch(
+  countryCode: string,
+  language: Props["language"] = "en",
+) {
   const [query, setQuery] = useState("");
   const trimmed = query.trim();
   const debounced = useDebounce(trimmed, 350);
@@ -59,13 +63,22 @@ function useSerpLocationSearch(countryCode: string) {
   // Only show matches for the text in the field right now.
   const results = searching || !trimmed ? [] : (searchQuery.data ?? []);
 
+  const es = language === "es";
   const emptyMessage = !trimmed
-    ? "Type a city, county, or region"
+    ? es
+      ? "Escribe una ciudad o región"
+      : "Type a city, county, or region"
     : searching
-      ? "Searching..."
+      ? es
+        ? "Buscando…"
+        : "Searching..."
       : searchQuery.isError
-        ? "Unable to load locations"
-        : `No locations found for "${trimmed}"`;
+        ? es
+          ? "No se pudieron cargar las ubicaciones"
+          : "Unable to load locations"
+        : es
+          ? `No hay resultados para «${trimmed}»`
+          : `No locations found for "${trimmed}"`;
 
   return { setQuery, searching, results, emptyMessage };
 }
@@ -76,13 +89,13 @@ function selectedItem(value: string | undefined): LocationItem | null {
     : null;
 }
 
-function LocationResults() {
+function LocationResults({ language }: Pick<Props, "language">) {
   return (
     <ComboboxList>
       {(item: LocationItem) => (
         <ComboboxItem key={item.locationName} value={item}>
           <span className="truncate">{item.displayLabel}</span>
-          {item.locationType ? (
+          {language !== "es" && item.locationType ? (
             <Badge variant="secondary" size="sm" className="ml-auto">
               {item.locationType}
             </Badge>
@@ -101,11 +114,14 @@ export function SerpLocationCombobox({
   placeholder = "Search cities...",
   id,
   invalid,
+  language,
 }: Props) {
   // The list lines up with the whole field, not only the text input.
   const anchor = useComboboxAnchor();
-  const { setQuery, searching, results, emptyMessage } =
-    useSerpLocationSearch(countryCode);
+  const { setQuery, searching, results, emptyMessage } = useSerpLocationSearch(
+    countryCode,
+    language,
+  );
 
   return (
     <Combobox
@@ -148,7 +164,7 @@ export function SerpLocationCombobox({
           wider than a compact field, so the list sizes to its content. */}
       <ComboboxContent anchor={anchor} className="w-max">
         <ComboboxEmpty>{emptyMessage}</ComboboxEmpty>
-        <LocationResults />
+        <LocationResults language={language} />
       </ComboboxContent>
     </Combobox>
   );

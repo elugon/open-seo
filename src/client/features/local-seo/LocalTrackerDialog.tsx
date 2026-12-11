@@ -14,6 +14,7 @@ import {
 } from "@/types/schemas/local-seo";
 import { Button } from "@/client/components/ui/button";
 import { Skeleton } from "@/client/components/ui/skeleton";
+import { getErrorCode } from "@/client/lib/error-messages";
 import { QueryError } from "@/client/components/QueryState";
 import {
   createLocalTracker,
@@ -71,6 +72,7 @@ function ListingLookup({
   usePrewarmSerpLocations(countryCode, Boolean(market));
   const [selected, setSelected] = useState(0);
   const lookup = useMutation({
+    meta: { errorToast: false },
     mutationFn: (data: { query: string; locationName: string }) =>
       lookupLocalBusiness({ data: { projectId, ...data } }),
     // A single match needs no picking, so setup opens straight away.
@@ -84,8 +86,12 @@ function ListingLookup({
     validationLogic: revalidateLogic(),
     validators: {
       onDynamic: z.object({
-        query: z.string().trim().min(2, "Enter the business name.").max(200),
-        locationName: z.string().min(1, "Pick the city the business is in."),
+        query: z
+          .string()
+          .trim()
+          .min(2, "Indica el nombre del negocio.")
+          .max(200, "Escribe un nombre de hasta 200 caracteres."),
+        locationName: z.string().min(1, "Selecciona la ciudad de la oficina."),
       }),
     },
     onSubmit: async ({ value }) => {
@@ -95,30 +101,31 @@ function ListingLookup({
   const listings = lookup.data && lookup.data.length > 1 ? lookup.data : null;
   return (
     <FormDialog
-      title="Add business"
+      closeLabel="Cerrar"
+      title="Añadir oficina"
       onClose={onClose}
       wide={Boolean(listings)}
       actions={
         listings ? (
           <>
             <Button variant="outline" onClick={() => lookup.reset()}>
-              Search again
+              Repetir búsqueda
             </Button>
             <Button onClick={() => onSelect(listings[selected])}>
-              Use this listing
+              Usar esta ficha
             </Button>
           </>
         ) : (
           <>
             <Button variant="outline" onClick={onClose}>
-              Cancel
+              Cancelar
             </Button>
             <Button
               type="submit"
               form="local-business-lookup"
               pending={lookup.isPending}
             >
-              Find listing
+              Buscar ficha
             </Button>
           </>
         )
@@ -148,8 +155,8 @@ function ListingLookup({
             <form.AppField name="query">
               {(field) => (
                 <field.TextField
-                  label="Business name"
-                  placeholder="e.g. Joe's Pizza"
+                  label="Nombre del negocio"
+                  placeholder="Ej. Gestoría del Centro"
                 />
               )}
             </form.AppField>
@@ -158,8 +165,12 @@ function ListingLookup({
                 const error = field.state.meta.errors[0]?.message;
                 return (
                   <Field data-invalid={Boolean(error) || undefined}>
-                    <FieldLabel htmlFor="local-business-city">City</FieldLabel>
+                    <FieldLabel htmlFor="local-business-city">
+                      Ciudad
+                    </FieldLabel>
                     <SerpLocationCombobox
+                      language="es"
+                      placeholder="Buscar ciudad…"
                       id="local-business-city"
                       value={field.state.value || undefined}
                       onChange={(value) => field.handleChange(value ?? "")}
@@ -176,20 +187,23 @@ function ListingLookup({
       )}
       {lookup.isPending && (
         <p className="text-sm text-muted-foreground">
-          Searching Google Maps. This usually takes a few seconds.
+          Buscando en Google Maps. Puede tardar unos segundos.
         </p>
       )}
       {lookup.isError && (
         <QueryError
-          title="Could not look up this business"
-          cause={lookup.error}
-          fallback="Please try again in a moment."
+          title="No se pudo buscar la ficha"
+          fallback={
+            getErrorCode(lookup.error) === "INSUFFICIENT_CREDITS"
+              ? "No hay créditos suficientes para buscar esta ficha. Revisa el saldo de la cuenta."
+              : "Inténtalo de nuevo en unos instantes."
+          }
         />
       )}
       {lookup.isSuccess && lookup.data.length === 0 && (
         <p className="text-sm text-muted-foreground">
-          No Google Maps listing found. Check the name matches the listing and
-          the city is right.
+          No se encontraron fichas en Google Maps. Comprueba el nombre del
+          negocio y la ciudad.
         </p>
       )}
     </FormDialog>
@@ -211,6 +225,7 @@ function TrackerSettings({
   const queryClient = useQueryClient();
   const unit = useDistanceUnit();
   const create = useMutation({
+    meta: { errorToast: false },
     mutationFn: (input: Parameters<typeof createLocalTracker>[0]["data"]) =>
       createLocalTracker({ data: input }),
     onSuccess: (tracker) => {
@@ -238,7 +253,8 @@ function TrackerSettings({
   });
   return (
     <FormDialog
-      title="Set up local tracking"
+      closeLabel="Cerrar"
+      title="Configurar seguimiento local"
       onClose={onClose}
       actions={
         <>
@@ -247,14 +263,14 @@ function TrackerSettings({
             disabled={create.isPending}
             onClick={onClose}
           >
-            Cancel
+            Cancelar
           </Button>
           <Button
             type="submit"
             form="local-tracker-settings"
             pending={create.isPending}
           >
-            Save business
+            Guardar oficina
           </Button>
         </>
       }
@@ -268,8 +284,9 @@ function TrackerSettings({
           <form.Field name="keywords">
             {(field) => (
               <KeywordFields
-                label="Keywords to track"
-                placeholder="e.g. pizza delivery"
+                language="es"
+                label="Palabras clave"
+                placeholder="Ej. asesor fiscal"
                 max={MAX_LOCAL_KEYWORDS}
                 maxLength={MAX_LOCAL_KEYWORD_LENGTH}
                 value={field.state.value}
@@ -280,8 +297,8 @@ function TrackerSettings({
           <form.AppField name="area">
             {(field) => (
               <field.SelectField
-                label="Area to check"
-                description="We search Google Maps from points spread across this area."
+                label="Zona de medición"
+                description="Mediremos las posiciones en Google Maps desde cada punto de esta zona."
                 items={localAreaItems(unit)}
               />
             )}
@@ -298,7 +315,7 @@ function TrackerSettings({
                     note={
                       business.address
                         ? undefined
-                        : "The selected listing has no public address, so Google's location may be different."
+                        : "La ficha no tiene una dirección pública. Comprueba el centro de la cuadrícula."
                     }
                   />
                 )}
@@ -308,10 +325,7 @@ function TrackerSettings({
         </form.Form>
       </form.AppForm>
       {create.isError && (
-        <QueryError
-          error={create.error}
-          fallback="Could not save this business."
-        />
+        <QueryError fallback="No se pudo guardar la oficina." />
       )}
     </FormDialog>
   );

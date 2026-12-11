@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { divIcon, type LatLng, type Marker as LeafletMarker } from "leaflet";
 import {
   CircleMarker,
@@ -7,7 +7,7 @@ import {
   useMapEvents,
 } from "react-leaflet";
 import { buildLocalGrid } from "@/shared/local-seo";
-import { GoogleMapsTiles } from "./GoogleMapsTiles";
+import { LocalBasemap } from "./LocalBasemap";
 
 export type LocalCenter = { latitude: number; longitude: number };
 
@@ -47,6 +47,7 @@ export default function LocalCenterMap({
   spacingKm: number;
   onCenterChange: (center: LocalCenter) => void;
 }) {
+  const [ready, setReady] = useState(false);
   const marker = useRef<LeafletMarker>(null);
   const points = buildLocalGrid(center, gridSize, spacingKm);
   return (
@@ -56,10 +57,10 @@ export default function LocalCenterMap({
       scrollWheelZoom={false}
       attributionControl={false}
       className="z-0 h-full w-full"
-      aria-label="Grid center on a Google Maps basemap"
+      aria-label="Centro de la cuadrícula"
     >
-      <GoogleMapsTiles projectId={projectId} />
-      <MoveOnClick onMove={onCenterChange} />
+      <LocalBasemap projectId={projectId} onReady={setReady} />
+      {ready && <MoveOnClick onMove={onCenterChange} />}
       {points.map((point) => (
         <CircleMarker
           key={`${point.row}-${point.col}`}
@@ -78,8 +79,8 @@ export default function LocalCenterMap({
         ref={marker}
         position={[center.latitude, center.longitude]}
         icon={centerIcon}
-        draggable
-        title="Grid center"
+        draggable={ready}
+        title="Centro de la cuadrícula"
         eventHandlers={{
           dragend: () => {
             if (marker.current)

@@ -19,7 +19,7 @@ export const localProjectSchema = z.object({ projectId });
 export const localTrackerIdSchema = localProjectSchema.extend({
   trackerId: z.uuid(),
 });
-export const localScanIdSchema = localProjectSchema.extend({
+export const localScanIdSchema = localTrackerIdSchema.extend({
   scanId: z.uuid(),
 });
 export const localLookupSchema = localProjectSchema.extend({
@@ -54,4 +54,28 @@ export const updateLocalAreaSchema = localTrackerIdSchema.extend({
 export const startLocalCheckSchema = localTrackerIdSchema.extend({
   requestId: z.uuid(),
   maxCostCredits: z.number().int().nonnegative(),
+});
+
+export const MAX_LOCAL_ALIAS_LENGTH = 80;
+export const localOfficeSchema = localTrackerIdSchema
+  .extend({
+    alias: z
+      .string()
+      .trim()
+      .min(1)
+      .max(MAX_LOCAL_ALIAS_LENGTH)
+      .nullable()
+      .optional(),
+    archived: z.boolean().optional(),
+  })
+  .refine((value) => value.alias !== undefined || value.archived !== undefined);
+export const localRivalSchema = localTrackerIdSchema.extend({
+  identity: z
+    .string()
+    .regex(/^(cid|place):.+$/)
+    .max(262),
+  pinned: z.boolean(),
+});
+export const localHistorySchema = localTrackerIdSchema.extend({
+  cursor: z.object({ createdAt: z.iso.datetime(), id: z.uuid() }).optional(),
 });

@@ -1,6 +1,8 @@
+import { RANK_BANDS, rankFill } from "../shared/rank-map-presentation";
 import L from "leaflet";
+import { attachOpenMap } from "../shared/open-map";
 import leafletCss from "leaflet/dist/leaflet.css?inline";
-import googleMapsLogo from "../client/features/local-seo/google-maps-logo.svg";
+import { addGoogleAttribution } from "./google-attribution";
 import { DistanceUnit, formatDistance } from "../shared/distance-unit";
 import {
   readMapGrant,
@@ -24,9 +26,7 @@ import {
 //   </figure>
 //
 // The fallback stays in the document (hidden once the map is up) so an export
-// or a viewer without scripts still shows the grid. So does a document served
-// without a map grant (no Google Maps key on this deployment, or a grid too
-// big to be one): there is no map to draw it on.
+// or a viewer without scripts still shows the grid.
 
 type GridPoint = {
   row: number;
@@ -47,7 +47,6 @@ type RankGridConfig = {
 };
 
 const ALL = "__all__";
-const NOT_FOUND_VALUE = 21;
 
 const STYLE = `
 .osw{margin:0 0 30px}
@@ -79,23 +78,9 @@ const STYLE = `
 @media print{.osw{display:none}.osw-fallback{display:block}}
 `;
 
-const BANDS: Array<[max: number, fill: string, ink: string, label: string]> = [
-  [3, "#3F9D4E", "#fff", "1–3"],
-  [5, "#8BC34A", "#fff", "3–5"],
-  [7, "#F2C94C", "#2A1E05", "5–7"],
-  [10, "#F28C28", "#fff", "7–10"],
-  [15, "#E23B3B", "#fff", "10–15"],
-  [20, "#A31515", "#fff", "15–20"],
-  [Infinity, "#A3ADB8", "#fff", "20+"],
-];
-
-function band(value: number) {
-  return BANDS.find(([max]) => value <= max) ?? BANDS[BANDS.length - 1];
-}
-
-function formatValue(value: number): string {
-  if (value > 20) return "20+";
-  return Number.isInteger(value) ? String(value) : value.toFixed(1);
+function formatValue(value: number | null): string {
+  if (value === null) return "–";
+  return value.toLocaleString("es-ES", { maximumFractionDigits: 1 });
 }
 
 function isFiniteNumber(v: unknown): v is number {
@@ -106,6 +91,7 @@ function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null;
 }
 
+const MAX_CELLS = 400;
 function parseConfig(raw: string): RankGridConfig | null {
   let data: unknown;
   try {
@@ -115,13 +101,19 @@ function parseConfig(raw: string): RankGridConfig | null {
   }
   if (!isRecord(data)) return null;
   const cfg = data;
-  if (!Array.isArray(cfg.keywords) || cfg.keywords.length === 0) return null;
+  if (
+    !Array.isArray(cfg.keywords) ||
+    cfg.keywords.length === 0 ||
+    cfg.keywords.length > 100
+  )
+    return null;
   const keywords: GridKeyword[] = [];
   for (const kw of cfg.keywords) {
     if (
       !isRecord(kw) ||
       typeof kw.keyword !== "string" ||
-      !Array.isArray(kw.points)
+      !Array.isArray(kw.points) ||
+      kw.points.length > MAX_CELLS
     )
       return null;
     const points: GridPoint[] = [];
@@ -131,7 +123,9 @@ function parseConfig(raw: string): RankGridConfig | null {
         !isFiniteNumber(pt.row) ||
         !isFiniteNumber(pt.col) ||
         !isFiniteNumber(pt.lat) ||
-        !isFiniteNumber(pt.lng)
+        !isFiniteNumber(pt.lng) ||
+        Math.abs(pt.lat) > 85 ||
+        Math.abs(pt.lng) > 180
       )
         return null;
       points.push({
@@ -168,58 +162,14 @@ function pointKey(p: GridPoint) {
   return `${p.row},${p.col}`;
 }
 
-// Google requires its logo on the map and the copyright line for whatever is
-// on screen, refreshed as the map moves.
-function addGoogleAttribution(map: L.Map, grant: string) {
-  const Logo = L.Control.extend({
-    onAdd: () => {
-      const box = el("div", "osw-logo");
-      const img = el("img");
-      // oxlint-disable-next-line typescript-eslint/no-unsafe-assignment -- the lint program excludes this browser bundle; tsconfig.report-widgets.json types the import
-      img.src = googleMapsLogo;
-      img.alt = "Google Maps";
-      box.appendChild(img);
-      return box;
-    },
-  });
-  new Logo({ position: "bottomleft" }).addTo(map);
-
-  let shown = "";
-  const refresh = () => {
-    const bounds = map.getBounds();
-    const query = new URLSearchParams({
-      zoom: String(Math.round(map.getZoom())),
-      north: String(Math.min(85.05, bounds.getNorth())),
-      south: String(Math.max(-85.05, bounds.getSouth())),
-      east: String(map.wrapLatLng(bounds.getNorthEast()).lng),
-      west: String(map.wrapLatLng(bounds.getSouthWest()).lng),
-    });
-    void fetch(`/report-map/${grant}/copyright?${query}`)
-      .then((response) => response.json())
-      .catch(() => null)
-      .then((data: unknown) => {
-        const text =
-          isRecord(data) && typeof data.copyright === "string"
-            ? data.copyright
-            : "Map data ©Google";
-        if (text === shown) return;
-        if (shown) map.attributionControl.removeAttribution(shown);
-        map.attributionControl.addAttribution(text);
-        shown = text;
-      });
-  };
-  map.on("moveend", refresh);
-  refresh();
-}
-
 // A button under the zoom control that brings back the fitted view.
 function addFitControl(map: L.Map, fit: () => void) {
   const FitControl = L.Control.extend({
     onAdd: () => {
       const bar = el("div", "leaflet-bar osw-fit");
-      const button = el("button", undefined, "Fit grid");
+      const button = el("button", undefined, "Recentrar");
       button.type = "button";
-      button.title = "Zoom to the whole grid";
+      button.title = "Mostrar la cuadrícula completa";
       L.DomEvent.disableClickPropagation(bar);
       button.addEventListener("click", fit);
       bar.appendChild(button);
@@ -229,11 +179,22 @@ function addFitControl(map: L.Map, fit: () => void) {
   new FitControl({ position: "topleft" }).addTo(map);
 }
 
-function render(figure: HTMLElement, cfg: RankGridConfig, grant: string) {
+function render(figure: HTMLElement, cfg: RankGridConfig, grant?: string) {
   // The proxy only serves tiles at the grant's zooms, in and just around its
   // area, so the map's zoom and panning stay inside both.
-  const granted = readMapGrant(grant);
-  if (!granted) return;
+  const granted = grant ? readMapGrant(grant) : null;
+  if (grant && !granted) return;
+  // Every distinct point across keywords, keyed by grid cell.
+  const cells = new Map<string, GridPoint>();
+  for (const k of cfg.keywords)
+    for (const p of k.points)
+      if (!cells.has(pointKey(p))) {
+        if (cells.size >= MAX_CELLS) return;
+        cells.set(pointKey(p), p);
+      }
+  const points = [...cells.values()];
+  if (points.length === 0) return;
+
   const wrap = el("div", "osw");
   const bar = el("div", "osw-bar");
   const mapEl = el("div", "osw-map");
@@ -246,15 +207,7 @@ function render(figure: HTMLElement, cfg: RankGridConfig, grant: string) {
   else figure.appendChild(wrap);
   // Print gets the drawing back: tiles may not have loaded when the print
   // dialog snapshots the page, and the drawing is what a PDF should carry.
-  if (fallback) fallback.classList.add("osw-fallback");
-
-  // Every distinct point across keywords, keyed by grid cell.
-  const cells = new Map<string, GridPoint>();
-  for (const k of cfg.keywords)
-    for (const p of k.points)
-      if (!cells.has(pointKey(p))) cells.set(pointKey(p), p);
-  const points = [...cells.values()];
-  if (points.length === 0) return;
+  if (grant) fallback?.classList.add("osw-fallback");
 
   const rows = points.map((p) => p.row);
   const cols = points.map((p) => p.col);
@@ -264,31 +217,39 @@ function render(figure: HTMLElement, cfg: RankGridConfig, grant: string) {
 
   // A keyword with no entry at a point had its search fail there (the skill
   // leaves it out), so it counts toward nothing rather than as a miss.
-  const valueAt = (p: GridPoint, selected: string): number | null => {
-    const ranks = cfg.keywords
+  const valueAt = (p: GridPoint, selected: string) => {
+    const matches = cfg.keywords
       .filter((k) => selected === ALL || k.keyword === selected)
       .flatMap((k) => k.points.filter((q) => pointKey(q) === pointKey(p)))
-      .map((q) => q.rank ?? NOT_FOUND_VALUE);
+      .map((q) => q.rank);
+    if (!matches.length) return undefined;
+    const ranks = matches.filter((rank) => rank !== null);
     if (ranks.length === 0) return null;
     return ranks.reduce((s, r) => s + r, 0) / ranks.length;
   };
 
-  const { area } = granted;
+  const area = granted?.area;
   const map = L.map(mapEl, {
-    minZoom: granted.minZoom,
-    maxZoom: granted.maxZoom,
+    minZoom: granted?.minZoom ?? 1,
+    maxZoom: granted?.maxZoom ?? 18,
     // Panning stops at the granted area: there are no tiles past it.
-    maxBounds: [
-      [area.south, area.west],
-      [area.north, area.east],
-    ],
+    maxBounds: area
+      ? [
+          [area.south, area.west],
+          [area.north, area.east],
+        ]
+      : bounds.pad(1.5),
     maxBoundsViscosity: 1,
     boxZoom: false,
     // The wheel scrolls the report until the reader clicks into the map.
     scrollWheelZoom: false,
-    attributionControl: true,
+    attributionControl: !!grant,
+    zoomSnap: 0,
+    zoomControl: false,
   });
-  map.attributionControl.setPrefix(false);
+  map.attributionControl?.setPrefix(false);
+
+  L.control.zoom({ zoomInTitle: "Acercar", zoomOutTitle: "Alejar" }).addTo(map);
   map.on("focus", () => map.scrollWheelZoom.enable());
   map.on("blur", () => map.scrollWheelZoom.disable());
   // The whole grid in the middle of the map with room around it. Refit when
@@ -304,8 +265,19 @@ function render(figure: HTMLElement, cfg: RankGridConfig, grant: string) {
     fit();
   }).observe(mapEl);
   addFitControl(map, () => fit(true));
-  L.tileLayer(`/report-map/${grant}/{z}/{x}/{y}`).addTo(map);
-  addGoogleAttribution(map, grant);
+  if (grant) {
+    L.tileLayer(`/report-map/${grant}/{z}/{x}/{y}`).addTo(map);
+    addGoogleAttribution(map, grant);
+  } else {
+    attachOpenMap(
+      map,
+      window.matchMedia("(prefers-color-scheme: dark)").matches,
+      (state) => {
+        fallback?.classList.toggle("osw-fallback", state === "ready");
+        wrap.hidden = !!fallback && state === "failed";
+      },
+    );
+  }
 
   L.rectangle(bounds, {
     color: "#17202a",
@@ -322,13 +294,13 @@ function render(figure: HTMLElement, cfg: RankGridConfig, grant: string) {
     markers.length = 0;
     for (const p of points) {
       const v = valueAt(p, selected);
-      if (v === null) continue;
-      const [, fill, ink] = band(v);
+      if (v === undefined) continue;
+      const fill = rankFill(v);
       const isHome = p.row === midRow && p.col === midCol;
       const decimal = selected === ALL && cfg.keywords.length > 1;
       const icon = L.divIcon({
         className: "leaflet-div-icon",
-        html: `<div class="osw-pin${decimal ? " dec" : ""}${isHome ? " home" : ""}" style="background:${fill};color:${ink}">${formatValue(v)}</div>`,
+        html: `<div class="osw-pin${decimal ? " dec" : ""}${isHome ? " home" : ""}" style="background:${fill};color:#fff">${formatValue(v)}</div>`,
         iconSize: [34, 34],
         iconAnchor: [17, 17],
       });
@@ -339,7 +311,7 @@ function render(figure: HTMLElement, cfg: RankGridConfig, grant: string) {
       const head = el(
         "b",
         undefined,
-        isHome ? "Storefront" : `Point ${p.row + 1},${p.col + 1}`,
+        isHome ? "Centro" : `Punto ${p.row + 1},${p.col + 1}`,
       );
       const coords = el(
         "span",
@@ -355,7 +327,7 @@ function render(figure: HTMLElement, cfg: RankGridConfig, grant: string) {
           el(
             "td",
             undefined,
-            !q ? "search failed" : q.rank == null ? "not found" : `#${q.rank}`,
+            !q ? "Error" : q.rank == null ? "Sin posición" : `#${q.rank}`,
           ),
           el("td", undefined, q?.top ? `#1 ${q.top}` : ""),
         );
@@ -368,9 +340,9 @@ function render(figure: HTMLElement, cfg: RankGridConfig, grant: string) {
   };
 
   if (cfg.keywords.length > 1) {
-    const label = el("label", undefined, "Keywords ");
+    const label = el("label", undefined, "Palabras clave ");
     const select = el("select");
-    select.append(new Option("All keywords (avg. position)", ALL));
+    select.append(new Option("Todas (posición media)", ALL));
     for (const k of cfg.keywords)
       select.append(new Option(k.keyword, k.keyword));
     select.addEventListener("change", () => draw(select.value));
@@ -378,7 +350,10 @@ function render(figure: HTMLElement, cfg: RankGridConfig, grant: string) {
     bar.appendChild(label);
   }
 
-  for (const [, fill, , label] of BANDS) {
+  for (const { fill, label } of [
+    ...RANK_BANDS,
+    { fill: rankFill(null), label: "– Sin posición" },
+  ]) {
     const item = el("span");
     const sw = el("i", "osw-sw");
     sw.style.background = fill;
@@ -389,8 +364,8 @@ function render(figure: HTMLElement, cfg: RankGridConfig, grant: string) {
     "span",
     undefined,
     cfg.spacingKm
-      ? `${formatDistance(cfg.spacingKm, cfg.distanceUnit)} between points · ring marks the storefront`
-      : "ring marks the storefront",
+      ? `${formatDistance(cfg.spacingKm, cfg.distanceUnit)} entre puntos · el anillo indica el centro`
+      : "el anillo indica el centro",
   );
   legend.appendChild(hint);
 
@@ -436,7 +411,7 @@ function boot() {
     script instanceof HTMLScriptElement
       ? (script.dataset.mapGrants ?? "").split(" ").filter(Boolean)
       : [];
-  if (grants.length === 0) return;
+
   const figures = document.querySelectorAll<HTMLElement>(
     'figure[data-widget="rank-grid"]',
   );
@@ -447,8 +422,8 @@ function boot() {
   for (const figure of figures) {
     const data = figure.querySelector('script[type="application/json"]');
     const cfg = data?.textContent ? parseConfig(data.textContent) : null;
-    const grant = cfg ? grantFor(cfg, grants) : undefined;
-    if (!cfg || !grant) continue;
+    const grant = cfg && grants.length ? grantFor(cfg, grants) : undefined;
+    if (!cfg || (grants.length > 0 && !grant)) continue;
     render(figure, cfg, grant);
   }
 }

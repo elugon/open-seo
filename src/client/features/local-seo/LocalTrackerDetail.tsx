@@ -1,14 +1,21 @@
 import { useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CalendarDays, Grid3x3, List, Pencil, Play } from "lucide-react";
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQueryClient,
+} from "@tanstack/react-query";
+import { Grid3x3, Pencil, Play } from "lucide-react";
 import { getLocalTracker, startLocalCheck } from "@/serverFunctions/local-seo";
-import { QueryError, QueryState } from "@/client/components/QueryState";
 import { ConfirmDialog } from "@/client/components/ConfirmDialog";
-import { SegmentedToggle } from "@/client/components/SegmentedToggle";
 import { Button } from "@/client/components/ui/button";
-import { Card } from "@/client/components/ui/card";
+import { SkeletonCard } from "@/client/components/SkeletonPresets";
 import { Progress } from "@/client/components/ui/progress";
-import { Spinner } from "@/client/components/ui/spinner";
+import {
+  Tabs,
+  TabsList,
+  TabsTrigger,
+  TabsContent,
+} from "@/client/components/ui/tabs";
 import {
   isLocalScanActive,
   localAreaLabel,
@@ -17,20 +24,20 @@ import {
 import { LocalAreaDialog } from "./LocalAreaDialog";
 import { LocalKeywordMap } from "./LocalKeywordMap";
 import { LocalKeywordsDialog } from "./LocalKeywordsDialog";
-import { LocalKeywordsTable, latestKeywordScan } from "./LocalKeywordsTable";
+import { LocalSchedule } from "./LocalSchedule";
+import { LocalActivity } from "./LocalActivity";
+import { LocalProfile } from "./LocalProfile";
 import { useDistanceUnit } from "./useDistanceUnit";
+import type { LocalTrackerData } from "./localDisplay";
 import type { LocalSeoSearch } from "@/types/schemas/local-seo-search";
 
-type TrackerData = Awaited<ReturnType<typeof getLocalTracker>>;
-
-// The workflow runs a keyword's points in waves of six live searches, each
-// wave ~3-5 s, so a check takes about five seconds per wave.
-function checkDurationLabel(keywords: number, points: number) {
-  const seconds = keywords * Math.ceil(points / 6) * 5;
-  return seconds < 60
-    ? "under a minute"
-    : `about ${Math.ceil(seconds / 60)} minute${seconds > 60 ? "s" : ""}`;
-}
+const tabs = [
+  ["map", "Mapa"],
+  ["history", "Evolución"],
+  ["competitors", "Competidores"],
+  ["profile", "Ficha"],
+  ["activity", "Actividad"],
+] as const;
 
 export function LocalTrackerDetail({
   projectId,
@@ -43,253 +50,259 @@ export function LocalTrackerDetail({
   search: LocalSeoSearch;
   onSearchChange: (search: LocalSeoSearch) => void;
 }) {
-  const query = useQuery({
+  const queryClient = useQueryClient();
+  const unit = useDistanceUnit();
+  const [dialog, setDialog] = useState<"area" | "keywords" | null>(null);
+  const [confirm, setConfirm] = useState<{
+    requestId: string;
+    estimate: NonNullable<LocalTrackerData["estimate"]>;
+  } | null>(null);
+  const query = useInfiniteQuery({
     queryKey: ["localSeo", projectId, "tracker", trackerId],
-    queryFn: () => getLocalTracker({ data: { projectId, trackerId } }),
+    queryFn: ({ pageParam }) =>
+      getLocalTracker({
+        data: { projectId, trackerId, cursor: pageParam ?? undefined },
+      }),
+    initialPageParam: null as LocalTrackerData["nextCursor"],
+    getNextPageParam: (page) => page.nextCursor,
     refetchInterval: (state) =>
-      state.state.data?.checks.some((check) => isLocalScanActive(check.status))
+      state.state.data?.pages[0]?.checks.some((check) =>
+        isLocalScanActive(check.status),
+      )
         ? 4000
         : false,
   });
-  return (
-    <QueryState query={query} errorFallback="Failed to load local tracking">
-      {(data) => (
-        <TrackerContent
-          projectId={projectId}
-          data={data}
-          search={search}
-          onSearchChange={onSearchChange}
-        />
-      )}
-    </QueryState>
-  );
-}
-
-function TrackerContent({
-  projectId,
-  data,
-  search,
-  onSearchChange,
-}: {
-  projectId: string;
-  data: TrackerData;
-  search: LocalSeoSearch;
-  onSearchChange: (search: LocalSeoSearch) => void;
-}) {
-  const { tracker, keywords, checks, scans, estimate } = data;
-  const queryClient = useQueryClient();
-  const unit = useDistanceUnit();
-  const [confirm, setConfirm] = useState<string | null>(null);
-  const [managingKeywords, setManagingKeywords] = useState(false);
-  const [changingArea, setChangingArea] = useState(false);
-  const keyword =
-    keywords.find((row) => row.id === search.keyword) ?? keywords[0];
-  const latestScan = keyword && latestKeywordScan(scans, keyword.id);
-  const selectedScan =
-    scans.find(
-      (scan) => scan.keywordId === keyword?.id && scan.id === search.scan,
-    ) ?? latestScan;
   const start = useMutation({
-    mutationFn: (requestId: string) =>
+    meta: { errorToast: false },
+    mutationFn: ({ requestId, estimate }: NonNullable<typeof confirm>) =>
       startLocalCheck({
         data: {
           projectId,
-          trackerId: tracker.id,
+          trackerId,
           requestId,
           maxCostCredits: estimate.costCredits,
         },
       }),
     onSuccess: async () => {
       setConfirm(null);
-      onSearchChange({ keyword: keyword?.id });
+      onSearchChange({
+        keyword: query.data?.pages[0].keywords.find(
+          (k) => k.id === search.keyword,
+        )?.id,
+      });
       await queryClient.invalidateQueries({
         queryKey: ["localSeo", projectId],
       });
     },
   });
+  if (query.isPending) return <SkeletonCard />;
+  if (!query.data || (query.isError && !query.isFetchNextPageError))
+    return (
+      <div role="alert">
+        No se pudo cargar esta oficina.{" "}
+        <Button variant="outline" onClick={() => void query.refetch()}>
+          Reintentar
+        </Button>
+      </div>
+    );
+  const { pages } = query.data;
+  const data = {
+    ...pages[0],
+    checks: pages.flatMap((page) => page.checks),
+    scans: pages.flatMap((page) => page.scans),
+  };
+  const { tracker, keywords, checks, scans, estimate } = data;
+  const editable = data.canEdit && !tracker.archivedAt;
   const active = checks.find((check) => isLocalScanActive(check.status));
   const searchesDone = scans
     .filter((scan) => scan.checkId === active?.id)
     .reduce((total, scan) => total + (scan.summary?.completed ?? 0), 0);
-  // Latest falls back to each keyword's newest results, so say when the map
-  // shows an older check because the newest one returned none.
-  const failed =
-    checks[0]?.status === LocalScanStatus.Failed &&
-    selectedScan?.checkId !== checks[0].id &&
-    checks[0];
-  const historyAvailable =
-    checks.filter((check) => !isLocalScanActive(check.status)).length >= 2;
-  const history = historyAvailable && search.view === "history";
+  const view = search.view ?? "map";
+
   return (
-    <div className="space-y-3">
-      <Card className="min-w-0 gap-0 py-0">
-        <div className="flex flex-col justify-between gap-2 px-4 pt-4 pb-3 sm:flex-row sm:items-start">
-          <div className="min-w-0 space-y-1">
-            <h2 className="text-lg font-semibold">{tracker.title}</h2>
-            <p className="text-xs text-muted-foreground">{tracker.address}</p>
-            <p className="text-xs text-muted-foreground">
-              {localAreaLabel(tracker, unit)} · Mobile
-            </p>
-          </div>
+    <div className="min-w-0 space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
+          <h2 className="text-xl font-semibold tracking-tight wrap-anywhere">
+            {tracker.alias || tracker.title}
+          </h2>
+          <p className="text-sm text-muted-foreground">{tracker.address}</p>
+          <p className="text-xs text-muted-foreground">
+            Área actual · {localAreaLabel(tracker, unit)} · Móvil
+            {tracker.archivedAt ? " · Archivada" : ""}
+          </p>
+        </div>
+        {editable && (
           <div className="flex flex-wrap items-center gap-2">
             <Button
               size="sm"
               variant="outline"
-              disabled={Boolean(active)}
-              onClick={() => setChangingArea(true)}
+              disabled={!!active}
+              onClick={() => setDialog("area")}
             >
-              <Grid3x3 data-icon="inline-start" />
-              Change area
+              <Grid3x3 />
+              Área
             </Button>
             <Button
               size="sm"
               variant="outline"
-              disabled={Boolean(active)}
-              onClick={() => setManagingKeywords(true)}
+              disabled={!!active}
+              onClick={() => setDialog("keywords")}
             >
-              <Pencil data-icon="inline-start" />
-              Manage keywords
+              <Pencil />
+              Palabras clave
             </Button>
-            <Button
-              size="sm"
-              disabled={!keywords.length || Boolean(active)}
-              pending={start.isPending}
-              onClick={() => setConfirm(crypto.randomUUID())}
-            >
-              <Play data-icon="inline-start" />
-              {active ? "Checking rankings…" : "Check rankings"}
-            </Button>
+            {data.canAdmin && estimate && (
+              <LocalSchedule
+                projectId={projectId}
+                trackerId={trackerId}
+                costCredits={estimate.costCredits}
+              />
+            )}
+            {estimate && (
+              <Button
+                size="sm"
+                disabled={!keywords.length || !!active}
+                pending={start.isPending}
+                onClick={() => {
+                  start.reset();
+                  setConfirm({ requestId: crypto.randomUUID(), estimate });
+                }}
+              >
+                <Play />
+                {active ? "Midiendo…" : "Medir posiciones"}
+              </Button>
+            )}
           </div>
+        )}
+      </div>
+      {active && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground"
+        >
+          Medición en curso
+          {estimate && (
+            <>
+              {" "}
+              · {searchesDone}/{estimate.searches} búsquedas completadas{" "}
+              <Progress
+                className="w-24"
+                aria-label="Progreso de la medición"
+                value={searchesDone}
+                max={estimate.searches}
+              />
+            </>
+          )}
         </div>
-        {active && (
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border px-4 py-2 text-sm text-muted-foreground">
-            <Spinner className="size-3.5 text-primary" />
-            <span>
-              Checking {estimate.keywords} keyword
-              {estimate.keywords === 1 ? "" : "s"} across {estimate.points}{" "}
-              points · {searchesDone}/{estimate.searches} searches
-            </span>
-            <Progress
-              className="w-24"
-              aria-label="Ranking check progress"
-              value={searchesDone}
-              max={estimate.searches}
-            />
-            <span>
-              Usually takes{" "}
-              {checkDurationLabel(estimate.keywords, estimate.points)}
-            </span>
-          </div>
-        )}
-        {failed && (
-          <div className="px-4 pb-3">
-            <QueryError
-              fallback={
-                failed.error ??
-                "The last check returned no rankings. Earlier results are shown below."
-              }
-            />
-          </div>
-        )}
-        {keyword && (
-          <LocalKeywordMap
+      )}
+      {checks[0]?.status === LocalScanStatus.Failed && (
+        <p role="alert" className="text-sm text-destructive">
+          La última medición falló. Puedes consultar los resultados anteriores
+          por fecha.
+        </p>
+      )}
+      <Tabs
+        value={view}
+        onValueChange={(next) =>
+          onSearchChange({
+            ...search,
+            view: tabs.find(([key]) => key === next)?.[0],
+          })
+        }
+        className="min-w-0 gap-4"
+      >
+        <div className="overflow-x-auto border-b pb-1">
+          <TabsList
+            aria-label="Seguimiento de la oficina"
+            variant="line"
+            className="gap-1 sm:gap-4"
+          >
+            {tabs.map(([key, label]) => (
+              <TabsTrigger key={key} value={key}>
+                {label}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+        </div>
+        <TabsContent value="profile">
+          <LocalProfile
             projectId={projectId}
-            tracker={tracker}
-            keyword={keyword}
-            selectedScan={selectedScan}
-            historical={selectedScan?.id !== latestScan?.id}
-            search={search}
-            onSearchChange={onSearchChange}
+            trackerId={trackerId}
+            latestCheckId={checks[0]?.id}
+            latestCheckStatus={checks[0]?.status}
           />
-        )}
-        <div className="flex flex-wrap items-center gap-2 border-y border-border px-4 py-2">
-          {historyAvailable && (
-            <SegmentedToggle
-              showLabels
-              items={[
-                {
-                  value: "latest",
-                  icon: <List className="size-3.5" />,
-                  label: "Latest",
-                },
-                {
-                  value: "history",
-                  icon: <CalendarDays className="size-3.5" />,
-                  label: "History",
-                },
-              ]}
-              value={history ? "history" : "latest"}
-              onChange={(value) =>
-                onSearchChange({
-                  keyword: keyword?.id,
-                  view: value === "history" ? "history" : undefined,
-                })
+        </TabsContent>
+        <TabsContent value="activity">
+          <LocalActivity
+            projectId={projectId}
+            trackerId={trackerId}
+            canEdit={editable}
+          />
+        </TabsContent>
+        {view !== "profile" && view !== "activity" && (
+          <TabsContent value={view} className="min-w-0 space-y-4">
+            <LocalKeywordMap
+              projectId={projectId}
+              data={data}
+              search={search}
+              onSearchChange={onSearchChange}
+              onManage={
+                editable && !active ? () => setDialog("keywords") : undefined
               }
+              hasMore={query.hasNextPage}
+              loadingMore={query.isFetchingNextPage}
+              loadMore={() => void query.fetchNextPage()}
             />
-          )}
-          <span className="text-sm text-muted-foreground">
-            {keywords.length} keyword{keywords.length === 1 ? "" : "s"}
-          </span>
-          {history && (
-            <span className="ml-auto text-xs text-muted-foreground">
-              Average rank where found
-            </span>
-          )}
-        </div>
-        <div className="p-4">
-          <LocalKeywordsTable
-            data={data}
-            history={history}
-            selectedKeywordId={keyword?.id}
-            selectedScanId={selectedScan?.id}
-            onSelect={(keywordId, scanId) =>
-              onSearchChange({
-                view: search.view,
-                keyword: keywordId,
-                scan: scanId,
-              })
-            }
-            onManage={() => setManagingKeywords(true)}
-          />
-        </div>
-      </Card>
-      {managingKeywords && (
+            {query.isFetchNextPageError && (
+              <p role="alert" className="text-destructive">
+                No se pudieron cargar más fechas. Vuelve a intentarlo.
+              </p>
+            )}
+          </TabsContent>
+        )}
+      </Tabs>
+      {editable && dialog === "keywords" && (
         <LocalKeywordsDialog
           projectId={projectId}
-          trackerId={tracker.id}
+          trackerId={trackerId}
           keywords={keywords}
-          onClose={() => setManagingKeywords(false)}
+          onClose={() => setDialog(null)}
         />
       )}
-      {changingArea && (
+      {editable && dialog === "area" && (
         <LocalAreaDialog
           projectId={projectId}
           tracker={tracker}
-          onClose={() => setChangingArea(false)}
+          onClose={() => setDialog(null)}
         />
       )}
-      {confirm && (
+      {editable && confirm && (
         <ConfirmDialog
-          title={`Check ${estimate.keywords} keyword${estimate.keywords === 1 ? "" : "s"}?`}
-          confirmLabel="Run now"
+          title="¿Medir posiciones en Google Maps?"
+          cancelLabel="Cancelar"
+          confirmLabel="Medir ahora"
           pending={start.isPending}
           onConfirm={() => start.mutate(confirm)}
           onClose={() => setConfirm(null)}
         >
-          {estimate.keywords} keyword{estimate.keywords === 1 ? "" : "s"}{" "}
-          &times; {estimate.points} grid points = {estimate.searches} Google
-          Maps searches on mobile, taking{" "}
-          {checkDurationLabel(estimate.keywords, estimate.points)}. Costs up to{" "}
-          <span className="font-mono font-semibold text-foreground">
-            {/* Credits are $0.001, so three decimals show the exact maximum. */}
-            {estimate.costUsd.toLocaleString("en-US", {
+          {confirm.estimate.keywords} palabras clave × {confirm.estimate.points}{" "}
+          puntos = {confirm.estimate.searches} búsquedas en móvil y una consulta
+          de ficha. Coste máximo de{" "}
+          <strong>
+            {confirm.estimate.costUsd.toLocaleString("es-ES", {
               style: "currency",
               currency: "USD",
-              minimumFractionDigits: 2,
               maximumFractionDigits: 3,
             })}
-          </span>
+          </strong>
           .
+          {start.isError && (
+            <span role="alert" className="mt-2 block text-destructive">
+              No se pudo iniciar la medición. Comprueba el saldo y el coste
+              actualizado.
+            </span>
+          )}
         </ConfirmDialog>
       )}
     </div>

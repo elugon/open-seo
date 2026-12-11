@@ -1,8 +1,21 @@
-# Google Maps setup for Local SEO
+# Local SEO maps
 
-Local SEO uses Google's Map Tiles API for its basemap. OpenSEO gets
-the ranking results from DataForSEO. Viewing the map requests Google tiles;
-running a ranking scan uses DataForSEO credits separately.
+Local SEO uses [OpenFreeMap](https://openfreemap.org/) by default. You can
+open maps in the app and in interactive reports without a Google key.
+The browser requests map data from `tiles.openfreemap.org` for the viewed
+area. It needs WebGL and a network connection. If the background fails,
+you can still read the positions on the grid. Print and PDF use the static grid.
+
+DataForSEO supplies the Google Maps rankings independently. Running a check
+uses DataForSEO credits. Viewing saved positions does not run a check.
+
+## Optional Google Maps basemap
+
+To use Google for the map background, set `VITE_LOCAL_MAP_PROVIDER=google`
+in the Vite build environment, rebuild the app and configure the server
+key below. Only the provider choice goes in the browser build. Never put
+your API key in a `VITE_` variable. The remaining setup applies to this
+optional provider.
 
 ## Create the Google Cloud key
 
@@ -52,19 +65,9 @@ app Worker. Docker reads it from `.env` when the container starts. Restart
 or redeploy the server after changing the key; it does not need to be in the
 Vite build environment.
 
-Open a project's **Local SEO** screen and choose **Add Business** to select
-its Google Maps listing and coverage grid. Enter the search terms you want to
-track during setup, or use **Manage keywords** after saving.
-
-**Check rankings** checks every tracked keyword at every grid point. The
-confirmation shows the total searches and estimated cost. **Latest** shows the
-current results for each keyword; **History** compares saved checks by date.
-Select a keyword or a history cell to open its map.
-
-A grid preview displays the basemap before you buy a ranking check. You should
-see Google Maps branding, copyright information, and grid markers. The map
-stays fitted to the grid. Click a completed point's marker to see the
-businesses ranking there.
+Open **SEO local** in a project and select an office. Preview the grid
+before running any checks. With the optional Google provider you should see
+Google Maps branding, copyright information and grid markers.
 
 ## Maps in Local SEO reports
 
@@ -87,7 +90,7 @@ a drawing instead.
   project, then check server connectivity, key configuration, and quotas.
   Use the map's retry button after correcting the issue.
 
-The **Points** view remains available when maps cannot load. OpenSEO renews
+OpenSEO renews
 Google's session tokens and displays Google's attribution for the current
 viewport. It streams tiles without storing them for offline use. Browser
 caching follows Google's response headers; the proxy does not create a

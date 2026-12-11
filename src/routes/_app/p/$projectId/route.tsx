@@ -79,6 +79,12 @@ function ProjectLayout() {
     selfHostedWithAccess,
   );
 
+  const isLocalSeo = useMatch({
+    from: "/_app/p/$projectId/local-seo",
+    shouldThrow: false,
+    select: () => true,
+  });
+
   // Remember this as the last-visited project for the landing redirect, once
   // the access check confirms it's one of the org's projects.
   // Settings and its sub-pages are excluded: editing another project's
@@ -103,7 +109,9 @@ function ProjectLayout() {
     <div className="flex h-full min-h-0 flex-col">
       {isViewer ? (
         <p className="border-b bg-muted px-4 py-2 text-sm text-muted-foreground">
-          You have read-only access to this project.
+          {isLocalSeo
+            ? "Tienes acceso de solo lectura a este proyecto."
+            : "You have read-only access to this project."}
         </p>
       ) : null}
       <div className="min-h-0 flex-1">

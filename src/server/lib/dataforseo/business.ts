@@ -137,6 +137,7 @@ export async function fetchMyBusinessInfo(
         language_code: input.languageCode,
       },
     ],
+    NO_RETRY,
   );
   // 40501 = billed empty result: a business Google has no profile for.
   const task = assertOk(response, { treatNoResultsAsEmpty: true });

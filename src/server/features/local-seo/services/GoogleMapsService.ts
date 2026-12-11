@@ -1,3 +1,4 @@
+import { useGoogleBasemap } from "@/shared/open-map-origin";
 import { z } from "zod";
 import { AppError } from "@/server/lib/errors";
 import { getOptionalEnvValue } from "@/server/lib/runtime-env";
@@ -16,6 +17,7 @@ const SESSION_REFRESH_MARGIN_MS = 60_000;
 let cachedSession: MapSession | null = null;
 
 async function googleRequest(path: string, init: RequestInit = {}) {
+  if (!useGoogleBasemap) throw new AppError("NOT_FOUND");
   const apiKey = (await getOptionalEnvValue("GOOGLE_MAPS_API_KEY"))?.trim();
   if (!apiKey)
     throw new AppError(

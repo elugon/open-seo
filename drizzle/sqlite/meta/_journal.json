@@ -554,6 +554,13 @@
       "when": 1796905027563,
       "tag": "0078_api_diagnostics",
       "breakpoints": true
+    },
+    {
+      "idx": 79,
+      "version": "6",
+      "when": 1797025154837,
+      "tag": "0079_local_history",
+      "breakpoints": true
     }
   ]
 }

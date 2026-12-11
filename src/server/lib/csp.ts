@@ -1,3 +1,4 @@
+import { OPEN_MAP_ORIGIN } from "@/shared/open-map-origin";
 import { z } from "zod";
 
 // The policy every app document already enforces:
@@ -54,7 +55,7 @@ export function reportOnlyCsp(options: {
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob: https://www.google.com https://*.gstatic.com",
     "font-src 'self' data:",
-    `connect-src 'self' wss://${options.host} ${posthog} ${TURNSTILE}`,
+    `connect-src 'self' wss://${options.host} ${OPEN_MAP_ORIGIN} ${posthog} ${TURNSTILE}`,
     `frame-src 'self' ${TURNSTILE}`,
     "worker-src 'self' blob:",
     "form-action 'self'",

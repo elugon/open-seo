@@ -19,6 +19,7 @@ import { Button } from "@/client/components/ui/button";
 export function ConfirmDialog({
   title,
   confirmLabel,
+  cancelLabel = "Cancel",
   onConfirm,
   onClose,
   pending = false,
@@ -27,6 +28,7 @@ export function ConfirmDialog({
 }: {
   title: string;
   confirmLabel: string;
+  cancelLabel?: string;
   onConfirm: () => void;
   onClose: () => void;
   pending?: boolean;
@@ -46,7 +48,9 @@ export function ConfirmDialog({
           <AlertDialogDescription>{children}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel disabled={pending}>Cancel</AlertDialogCancel>
+          <AlertDialogCancel disabled={pending}>
+            {cancelLabel}
+          </AlertDialogCancel>
           <Button
             variant={destructive ? "destructive" : "default"}
             pending={pending}

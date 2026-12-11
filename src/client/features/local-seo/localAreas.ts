@@ -1,21 +1,22 @@
 import { entries } from "remeda";
-import { type DistanceUnit, formatDistance } from "@/shared/distance-unit";
+import type { DistanceUnit } from "@/shared/distance-unit";
+import { localAreaLabel } from "@/shared/local-seo";
 
 // Grid size and spacing as the area a customer would recognize. The width is
 // (gridSize - 1) × spacing, and each point is one paid search per keyword.
 export const LOCAL_AREAS = {
-  neighborhood: { name: "Neighborhood", gridSize: 3, spacingKm: 1 },
-  town: { name: "Town", gridSize: 3, spacingKm: 2 },
-  city: { name: "City", gridSize: 5, spacingKm: 2 },
-  metro: { name: "Metro area", gridSize: 5, spacingKm: 5 },
+  neighborhood: { name: "Barrio", gridSize: 3, spacingKm: 1 },
+  town: { name: "Municipio", gridSize: 3, spacingKm: 2 },
+  city: { name: "Ciudad", gridSize: 5, spacingKm: 2 },
+  metro: { name: "Área metropolitana", gridSize: 5, spacingKm: 5 },
 } as const;
 export type LocalArea = keyof typeof LOCAL_AREAS;
 
-/** Picker items, e.g. "Town · 4 km wide · 9 points". */
+/** Picker items, e.g. "Municipio · 9 puntos en 4 km". */
 export function localAreaItems(unit: DistanceUnit) {
   return entries(LOCAL_AREAS).map(([value, area]) => ({
     value,
-    label: `${area.name} · ${formatDistance((area.gridSize - 1) * area.spacingKm, unit)} wide · ${area.gridSize * area.gridSize} points`,
+    label: `${area.name} · ${localAreaLabel(area, unit)}`,
   }));
 }
 

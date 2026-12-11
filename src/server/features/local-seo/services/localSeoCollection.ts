@@ -13,6 +13,7 @@ import {
   LocalSeoRepository as repo,
   type LocalPointRow,
   type LocalTrackerRow,
+  type LocalConfig,
 } from "../repositories/LocalSeoRepository";
 
 const resultSchema = z.object({
@@ -32,20 +33,34 @@ const resultSchema = z.object({
 
 const SEARCH_FAILED = "The search provider could not complete this point.";
 
+export function measurementConfig(tracker: LocalTrackerRow) {
+  const { latitude, longitude, gridSize, spacingKm, languageCode } = tracker;
+  return {
+    latitude,
+    longitude,
+    gridSize,
+    spacingKm,
+    languageCode,
+    device: "mobile" as const,
+    depth: LOCAL_RANK_DEPTH,
+    zoom: localGridZoom(spacingKm, latitude),
+  };
+}
+
 /** The live Maps search for one grid point. */
 export function localPointSearch(
-  tracker: LocalTrackerRow,
+  config: Omit<LocalConfig, "checkId">,
   keyword: string,
   point: { latitude: number; longitude: number },
 ) {
-  const zoom = localGridZoom(tracker.spacingKm, tracker.latitude);
+  const { zoom, languageCode, device, depth } = config;
   return {
     keyword,
     locationCoordinate: `${point.latitude},${point.longitude},${zoom}z`,
-    languageCode: tracker.languageCode,
+    languageCode,
     searchType: "maps" as const,
-    device: "mobile" as const,
-    depth: LOCAL_RANK_DEPTH,
+    device,
+    depth,
     searchPlaces: false,
   };
 }
@@ -59,16 +74,18 @@ export async function prepareLocalCheck(projectId: string, checkId: string) {
     );
   // Archived keywords are included: a keyword removed after the check
   // started is still searched as queued.
-  const [tracker, keywords, scans] = await Promise.all([
+  const [tracker, keywords, scans, [snapshot]] = await Promise.all([
     repo.getTracker(projectId, check.trackerId),
     repo.getKeywords(check.trackerId, true),
     repo.getScansForCheck(projectId, checkId),
+    repo.configs(projectId, check.trackerId, [checkId]),
   ]);
   if (!tracker)
     throw new AppError(
       "VALIDATION_ERROR",
       "The scan configuration is no longer available.",
     );
+  const config = snapshot ?? measurementConfig(tracker);
   const plans = await Promise.all(
     scans.map(async (scan) => {
       const keyword = keywords.find((row) => row.id === scan.keywordId);
@@ -82,7 +99,8 @@ export async function prepareLocalCheck(projectId: string, checkId: string) {
       });
       return {
         scanId: scan.id,
-        tracker,
+        tracker: { ...tracker, ...config },
+        config,
         keyword: keyword.keyword,
         points: await repo.getPoints(scan.id),
       };
@@ -103,7 +121,7 @@ export async function searchLocalPoints(
   customer: BillingCustomerContext,
 ) {
   const outcomes = await createDataforseoClient(customer).serp.localBatch(
-    points.map((point) => localPointSearch(plan.tracker, plan.keyword, point)),
+    points.map((point) => localPointSearch(plan.config, plan.keyword, point)),
   );
   await Promise.all(
     outcomes.map((outcome, index) => {
