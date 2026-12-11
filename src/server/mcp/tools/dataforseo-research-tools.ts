@@ -21,10 +21,12 @@ import {
   type McpTableColumn,
 } from "@/server/mcp/table";
 import {
-  businessIdentifierInputSchema,
   businessIdentifierKeyword,
   formatBusinessDataCoordinate,
   formatCoordinate,
+} from "@/server/lib/dataforseo/business-location";
+import {
+  businessIdentifierInputSchema,
   formatLocalSerpCoordinate,
   pickRowFields,
   resolveBusinessIdentifier,

@@ -47,11 +47,13 @@ import {
   type McpTableColumn,
 } from "@/server/mcp/table";
 import {
-  businessDataNearSchema,
-  businessIdentifierInputSchema,
   businessIdentifierKeyword,
   formatBusinessDataCoordinate,
   formatCoordinate,
+} from "@/server/lib/dataforseo/business-location";
+import {
+  businessDataNearSchema,
+  businessIdentifierInputSchema,
   formatLocalSerpCoordinate,
   pickRowFields,
   resolveBusinessIdentifier,
