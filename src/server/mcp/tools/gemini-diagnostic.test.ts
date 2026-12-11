@@ -32,8 +32,9 @@ vi.mock(
   }),
 );
 vi.mock(
-  "@/server/features/ai-visibility/providers/geminiApiConversation",
-  () => ({
+  import("@/server/features/ai-visibility/providers/geminiApiConversation"),
+  async (original) => ({
+    ...(await original()),
     getGeminiApiPricing: mocks.pricing,
   }),
 );
@@ -99,6 +100,7 @@ it("quotes both OpenAI cases without creating a workflow", async () => {
     .mockResolvedValueOnce({
       pairMaxUsd: 0.05,
       searchAllowanceUsd: 0.02,
+      representativeDiagnostic: "openai_65536",
     });
   const result = await openRouterDiagnosticTool.handler(
     {
@@ -113,8 +115,12 @@ it("quotes both OpenAI cases without creating a workflow", async () => {
     status: "quoted",
     estimatedCostUsd: 0.08,
     projectSearchAllowanceUsd: 0.02,
+    projectContinuationLimits: { replayBytes: 65_536, outputTokens: 2_048 },
   });
   expect(textContent(result)).toContain('"projectSearchAllowanceUsd":0.02');
+  expect(JSON.parse(textContent(result))).toMatchObject({
+    projectContinuationLimits: { replayBytes: 65_536, outputTokens: 2_048 },
+  });
   expect(mocks.pricing).toHaveBeenNthCalledWith(
     1,
     { apiKey: "fixture" },

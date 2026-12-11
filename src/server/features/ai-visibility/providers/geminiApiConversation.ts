@@ -60,7 +60,7 @@ type DiagnosticPolicy = NonNullable<
   GeminiApiPricing["representativeDiagnostic"]
 >;
 
-function continuationLimits(diagnostic?: DiagnosticPolicy) {
+export function continuationLimits(diagnostic?: DiagnosticPolicy) {
   return {
     replayBytes:
       diagnostic === "openai_65536"

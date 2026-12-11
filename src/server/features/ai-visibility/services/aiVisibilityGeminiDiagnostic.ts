@@ -11,7 +11,10 @@ import {
   type geminiDiagnosticInput,
   type openRouterDiagnosticInput,
 } from "@/types/schemas/gemini-diagnostic";
-import { getGeminiApiPricing } from "../providers/geminiApiConversation";
+import {
+  continuationLimits,
+  getGeminiApiPricing,
+} from "../providers/geminiApiConversation";
 import { activeAiPrompts } from "./aiVisibilityConfiguration";
 import { AiVisibilityError } from "./aiVisibilityErrors";
 import { followupQuestion } from "./aiVisibilityFollowupQuestion";
@@ -139,6 +142,11 @@ export async function geminiDiagnostic(
       status: "quoted" as const,
       estimatedCostUsd: estimatedMicros / 1e6,
       projectSearchAllowanceUsd: projectPrice?.searchAllowanceUsd ?? 0,
+      ...(projectPrice && {
+        projectContinuationLimits: continuationLimits(
+          projectPrice.representativeDiagnostic,
+        ),
+      }),
     };
   if (estimatedMicros > Math.floor(maxCostUsd * 1e6))
     throw new AiVisibilityError(

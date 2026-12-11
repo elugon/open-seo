@@ -72,6 +72,35 @@ function response(
 
 afterEach(() => vi.unstubAllGlobals());
 
+it("rejects a representative Gemini reserve one microdollar below the minimum before contacting OpenRouter", async () => {
+  const fetch = vi
+    .fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(response({ content: text }));
+  vi.stubGlobal("fetch", fetch);
+  const minimumPrice = {
+    ...price,
+    representativeDiagnostic: "gemini_4096" as const,
+    secondTurnMaxUsd: 0.03072,
+    pairMaxUsd: 0.09072,
+  };
+  await expect(
+    startGeminiApiConversation({
+      ...representative,
+      price: {
+        ...minimumPrice,
+        secondTurnMaxUsd: 0.030719,
+        pairMaxUsd: 0.090719,
+      },
+    }),
+  ).rejects.toMatchObject({ kind: "rejected" });
+  expect(fetch).not.toHaveBeenCalled();
+
+  await expect(
+    startGeminiApiConversation({ ...representative, price: minimumPrice }),
+  ).resolves.toMatchObject({ answer: { answerMarkdown: text } });
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
 it("replays the exact answer, reasoning, and annotation-only citation on the pinned Gemini route", async () => {
   const expandedPrice = {
     ...price,

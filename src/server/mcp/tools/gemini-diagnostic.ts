@@ -25,6 +25,12 @@ const output = z.looseObject({
   ]),
   estimatedCostUsd: z.number().nonnegative().optional(),
   projectSearchAllowanceUsd: z.number().nonnegative().optional(),
+  projectContinuationLimits: z
+    .looseObject({
+      replayBytes: z.number().int().positive(),
+      outputTokens: z.number().int().positive(),
+    })
+    .optional(),
   result: geminiDiagnosticMcpResult.optional(),
   message: z.string().optional(),
   ...optionalMetaOutputSchema,

@@ -222,11 +222,21 @@ export async function verifyOpenRouterHttpRun(
 ) {
   const timestamp = Date.now().toString(16).padStart(12, "0");
   const quotes = [
-    { engine: "gemini_api", estimate: 0.129552, search: 0.042 },
-    { engine: "openai_api", estimate: 0.075056, search: 0.03 },
+    {
+      engine: "gemini_api",
+      estimate: 0.129552,
+      search: 0.042,
+      limits: { replayBytes: 16_384, outputTokens: 4_096 },
+    },
+    {
+      engine: "openai_api",
+      estimate: 0.075056,
+      search: 0.03,
+      limits: { replayBytes: 65_536, outputTokens: 2_048 },
+    },
   ];
   await Promise.all(
-    quotes.map(async ({ engine, estimate, search }) => {
+    quotes.map(async ({ engine, estimate, search, limits }) => {
       const requestId = `${timestamp.slice(0, 8)}-${timestamp.slice(8)}-7${randomUUID().slice(15)}`;
       const tool = "openrouter_api_diagnostic";
       const args = { engine, requestId };
@@ -236,6 +246,7 @@ export async function verifyOpenRouterHttpRun(
         status: "quoted",
         estimatedCostUsd: estimate,
         projectSearchAllowanceUsd: search,
+        projectContinuationLimits: limits,
       });
       const status = await ownerCall(tool, args);
       expect(status.structuredContent).toMatchObject({
