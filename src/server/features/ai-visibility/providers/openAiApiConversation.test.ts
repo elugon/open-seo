@@ -56,7 +56,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe("OpenAI API conversation", () => {
   const engine = "openai_api" as const;
-  const model = "openai/gpt-5-mini-2025-08-07";
+  const model = "openai/gpt-6.1-terra-20261026";
   const provider = "OpenAI";
   const standard = {
     status: 0,
@@ -65,8 +65,8 @@ describe("OpenAI API conversation", () => {
     tag: "openai",
     native_tools: { "openrouter:web_search": { type: "web_search" } },
     pricing: {
-      prompt: "0.00000025",
-      completion: "0.000002",
+      prompt: "0.000001",
+      completion: "0.000005",
       web_search: "0.01",
     },
   };
@@ -86,7 +86,7 @@ describe("OpenAI API conversation", () => {
               {
                 ...standard,
                 tag: "openai/flex",
-                pricing: { ...standard.pricing, prompt: "0.000000125" },
+                pricing: { ...standard.pricing, prompt: "0.0000005" },
               },
               standard,
             ],
@@ -96,7 +96,7 @@ describe("OpenAI API conversation", () => {
       .mockResolvedValueOnce(
         Response.json({
           id: "gen_openai_one",
-          model: "openai/gpt-5-mini",
+          model: "openai/gpt-6.1-terra",
           status: "completed",
           output,
           openrouter_metadata: {
@@ -126,9 +126,9 @@ describe("OpenAI API conversation", () => {
       representativeDiagnostic: true,
     });
     expect(price).toMatchObject({
-      promptUsdPerToken: 0.00000025,
+      promptUsdPerToken: 0.000001,
       searchAllowanceUsd: 0.03,
-      secondTurnMaxUsd: 0.021504,
+      secondTurnMaxUsd: 0.079872,
     });
     const first = await startGeminiApiConversation({
       access,
@@ -161,6 +161,15 @@ describe("OpenAI API conversation", () => {
         price: { ...rates, route: { model, provider: "openai" } },
       }),
     ).rejects.toMatchObject({ kind: "rejected" });
+    await expect(
+      continueGeminiApiConversation({
+        ...secondInput,
+        price: {
+          ...rates,
+          route: { model: "openai/gpt-5-mini-2025-08-07", provider: "openai" },
+        },
+      }),
+    ).rejects.toMatchObject({ kind: "rejected" });
     const second = await continueGeminiApiConversation(secondInput);
     expect(isExpectedGeminiApiIdentity(second, engine)).toBe(true);
     expect(second.costUsd).toBe(0.00571875);
@@ -176,7 +185,7 @@ describe("OpenAI API conversation", () => {
         provider: {
           only: ["openai"],
           allow_fallbacks: false,
-          max_price: { prompt: "0.25", completion: "2" },
+          max_price: { prompt: "1", completion: "5" },
         },
       });
     }
@@ -206,8 +215,8 @@ describe("OpenAI API conversation", () => {
   it.each([
     { provider: "openai/flex", model },
     { provider, model, service_tier: "flex" },
-    { provider, model: "openai/gpt-5-mini" },
-    { provider, model: "openai/gpt-5-mini-2025-08-08" },
+    { provider, model: "openai/gpt-6.1-terra" },
+    { provider, model: "openai/gpt-5-mini-2025-08-07" },
   ])(
     "retains the original and charge but rejects continuation under %j",
     async (identity) => {

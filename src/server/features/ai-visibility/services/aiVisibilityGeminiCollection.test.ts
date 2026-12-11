@@ -327,7 +327,7 @@ it("keeps scheduled web and OpenAI collection when the Gemini quote is unavailab
   if (!plan.live) expect(plan.batches).toHaveLength(3);
   first.mockResolvedValueOnce({
     ...firstTurn,
-    model: "openai/gpt-5-mini-2025-08-07",
+    model: "openai/gpt-6.1-terra-20261026",
     provider: "OpenAI",
   });
   await collectAiConversationBatch(run.id, programIds);
@@ -377,7 +377,7 @@ it("keeps each series' exact charge and reports its own second turn", async () =
   const rows = await repo.getObservations([run.id]);
   const openai = rows.find((row) => row.engine === "openai_api")!;
   const openaiIdentity = {
-    model: "openai/gpt-5-mini-2025-08-07",
+    model: "openai/gpt-6.1-terra-20261026",
     provider: "OpenAI",
   };
   first.mockResolvedValueOnce({

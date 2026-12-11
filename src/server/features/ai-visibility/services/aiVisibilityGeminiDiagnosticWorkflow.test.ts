@@ -153,7 +153,7 @@ it("stops the batch if a charge is unknown and preserves the initial answer", as
 it("requires first-turn native search and citations in the representative case", async () => {
   const openAiReply = {
     ...firstReply,
-    model: "openai/gpt-5-mini-2025-08-07",
+    model: "openai/gpt-6.1-terra-20261026",
     provider: "OpenAI",
   };
   const searchAnswer = normalizeAiAnswer("Example with a source", [

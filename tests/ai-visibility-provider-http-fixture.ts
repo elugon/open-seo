@@ -14,14 +14,14 @@ const profiles = new Map([
     },
   ],
   [
-    "openai/gpt-5-mini-2025-08-07",
+    "openai/gpt-6.1-terra-20261026",
     {
       tag: "openai",
       provider: "OpenAI",
       tool: "web_search",
       rate: "0.01",
-      promptRate: "0.00000025",
-      completionRate: "0.000002",
+      promptRate: "0.000001",
+      completionRate: "0.000005",
     },
   ],
 ]);
