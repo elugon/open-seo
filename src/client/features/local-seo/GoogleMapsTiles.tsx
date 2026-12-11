@@ -53,11 +53,16 @@ export function GoogleMapsTiles({
         url={`/api/local-seo/maps/${encodeURIComponent(projectId)}/{z}/{x}/{y}`}
         maxZoom={22}
         eventHandlers={{
+          loading: () => {
+            tileError.current = false;
+            onState("loading");
+          },
           tileerror: () => {
             tileError.current = true;
             onState("failed");
           },
-          tileload: () => {
+          // Leaflet fires load once the batch settles, even if a tile failed.
+          load: () => {
             if (!tileError.current) onState("ready");
           },
         }}

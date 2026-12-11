@@ -11,12 +11,12 @@ import { AppError } from "@/server/lib/errors";
 type Schedule = typeof schedules.$inferSelect;
 type Occurrence = typeof occurrences.$inferSelect;
 
-function forOffice(projectId: string, trackerId: string) {
+function forOffice(tx: typeof db, projectId: string, trackerId: string) {
   return and(
     eq(schedules.trackerId, trackerId),
     inArray(
       schedules.trackerId,
-      db
+      tx
         .select({ id: trackers.id })
         .from(trackers)
         .where(eq(trackers.projectId, projectId)),
@@ -28,7 +28,7 @@ async function get(projectId: string, trackerId: string) {
   const [schedule] = await db
     .select()
     .from(schedules)
-    .where(forOffice(projectId, trackerId));
+    .where(forOffice(db, projectId, trackerId));
   return schedule ?? null;
 }
 
@@ -61,8 +61,8 @@ async function save(
   if (!saved) throw new AppError("CONFLICT");
 }
 
-async function pause(projectId: string, trackerId: string) {
-  await db
+function pauseStatement(tx: typeof db, projectId: string, trackerId: string) {
+  return tx
     .update(schedules)
     .set({
       nextCheckAt: null,
@@ -70,7 +70,11 @@ async function pause(projectId: string, trackerId: string) {
       lastSkipReason: null,
       revision: crypto.randomUUID(),
     })
-    .where(forOffice(projectId, trackerId));
+    .where(forOffice(tx, projectId, trackerId));
+}
+
+async function pause(projectId: string, trackerId: string) {
+  await pauseStatement(db, projectId, trackerId);
 }
 
 async function due(now: string) {
@@ -200,6 +204,7 @@ export const LocalScheduleRepository = {
   get,
   save,
   pause,
+  pauseStatement,
   due,
   isCurrent,
   reserve,

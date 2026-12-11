@@ -17,8 +17,10 @@ export function attachOpenMap(
 ) {
   const container = map.getContainer();
   let stopped = false;
+  let current: MapState | undefined;
   function show(state: MapState) {
-    if (stopped) return;
+    if (stopped || current === state) return;
+    current = state;
     container.classList.toggle("local-map-ready", state === "ready");
     container.classList.toggle("local-map-failed", state === "failed");
     onState(state);
@@ -35,7 +37,7 @@ export function attachOpenMap(
   });
   const credit = control.attribution({ prefix: false }).addTo(map);
   credit.addAttribution(attribution);
-  const timeout = setTimeout(fail, 15000);
+  let timeout = setTimeout(fail, 15000);
   function fail() {
     clearTimeout(timeout);
     show("failed");
@@ -43,12 +45,37 @@ export function attachOpenMap(
   try {
     layer.addTo(map);
     const gl = layer.getMaplibreMap();
-    void gl.once("load", () => {
+    let contextLost = false;
+    let checkContent = false;
+    function checkFrame() {
+      if (stopped || contextLost || !gl.loaded()) return;
+      // MapLibre also considers errored tiles settled. After a resource error,
+      // keep usable maps visible, but never enable editing on a blank frame.
+      if (checkContent && !gl.queryRenderedFeatures().length) {
+        fail();
+        return;
+      }
+      checkContent = false;
       clearTimeout(timeout);
       show("ready");
+    }
+    gl.on("load", checkFrame);
+    gl.on("idle", checkFrame);
+    gl.on("error", (event) => {
+      if ("tile" in event || gl.getStyle()) checkContent = true;
+      else fail();
     });
-    gl.on("error", fail);
-    gl.on("webglcontextlost", fail);
+    gl.on("webglcontextlost", () => {
+      contextLost = true;
+      fail();
+    });
+    gl.on("webglcontextrestored", () => {
+      // The style and WebGL resources still have to be redrawn before idle.
+      if (stopped || !contextLost) return;
+      contextLost = false;
+      show("loading");
+      timeout = setTimeout(fail, 15000);
+    });
   } catch {
     // Leaflet registers a layer before onAdd. The adapter's onRemove expects
     // a live WebGL map even when its constructor failed.

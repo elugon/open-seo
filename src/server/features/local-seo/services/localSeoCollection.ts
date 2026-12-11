@@ -2,6 +2,7 @@ import { z } from "zod";
 import { createDataforseoClient } from "@/server/lib/dataforseo";
 import type { BillingCustomerContext } from "@/server/billing/subscription";
 import { AppError } from "@/server/lib/errors";
+import { localBusinessIdentities } from "@/shared/local-comparisons";
 import {
   isLocalScanActive,
   localGridZoom,
@@ -153,18 +154,19 @@ async function savePointResults(
   const parsedRows = items.map((item, index) => {
     const row = resultSchema.parse(item);
     const rank = row.rank_absolute ?? row.rank_group ?? index + 1;
-    const identity = row.cid
-      ? `cid:${row.cid}`
-      : row.place_id
-        ? `place:${row.place_id}`
-        : `point:${point.id}:${rank}`;
+    const cid = row.cid ?? null;
+    const placeId = row.place_id ?? null;
+    const [identity = `point:${point.id}:${rank}`] = localBusinessIdentities({
+      cid,
+      placeId,
+    });
     return {
       id: `${point.scanId}:${identity}`,
       scanId: point.scanId,
       identity,
       title: row.title,
-      cid: row.cid ?? null,
-      placeId: row.place_id ?? null,
+      cid,
+      placeId,
       address: row.address ?? null,
       rating: row.rating?.value ?? null,
       reviews: row.rating?.votes_count ?? null,

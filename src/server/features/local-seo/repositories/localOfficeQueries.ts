@@ -7,9 +7,12 @@ import {
   sql,
   lt,
   isNull,
+  isNotNull,
   getTableColumns,
 } from "drizzle-orm";
 import { db } from "@/db";
+import { runBatch } from "@/db/runBatch";
+import { LocalScheduleRepository } from "./LocalScheduleRepository";
 import {
   localRankConfigs,
   localRankRivals,
@@ -181,15 +184,23 @@ export async function updateOffice(
   trackerId: string,
   changes: Partial<Pick<LocalTrackerRow, "alias" | "archivedAt">>,
 ) {
-  await db
-    .update(localRankTrackers)
-    .set(changes)
-    .where(
-      and(
-        eq(localRankTrackers.projectId, projectId),
-        eq(localRankTrackers.id, trackerId),
-      ),
-    );
+  await runBatch((tx) => {
+    const update = tx
+      .update(localRankTrackers)
+      .set(changes)
+      .where(
+        and(
+          eq(localRankTrackers.projectId, projectId),
+          eq(localRankTrackers.id, trackerId),
+        ),
+      );
+    return changes.archivedAt
+      ? [
+          LocalScheduleRepository.pauseStatement(tx, projectId, trackerId),
+          update,
+        ]
+      : [update];
+  });
 }
 export async function listRivals(trackerId: string) {
   return db
@@ -197,40 +208,45 @@ export async function listRivals(trackerId: string) {
     .from(localRankRivals)
     .where(eq(localRankRivals.trackerId, trackerId));
 }
-export async function hasBusiness(
+export async function findRival(
   projectId: string,
   trackerId: string,
   identity: string,
 ) {
-  return (
-    (
-      await db
-        .select({ id: localRankBusinesses.id })
-        .from(localRankBusinesses)
-        .innerJoin(
-          localRankScans,
-          eq(localRankScans.id, localRankBusinesses.scanId),
-        )
-        .where(
-          and(
-            eq(localRankScans.projectId, projectId),
-            eq(localRankScans.trackerId, trackerId),
-            eq(localRankBusinesses.identity, identity),
-          ),
-        )
-        .limit(1)
-    ).length > 0
-  );
+  // Only trust pairs observed by this office, including on earlier dates.
+  const { cid, placeId } = localRankBusinesses;
+  const byCid = identity.startsWith("cid:");
+  const value = identity.slice(identity.indexOf(":") + 1);
+  const [business] = await db
+    .select({ cid, placeId })
+    .from(localRankBusinesses)
+    .innerJoin(
+      localRankScans,
+      eq(localRankScans.id, localRankBusinesses.scanId),
+    )
+    .where(
+      and(
+        eq(localRankScans.projectId, projectId),
+        eq(localRankScans.trackerId, trackerId),
+        eq(byCid ? cid : placeId, value),
+      ),
+    )
+    .orderBy(
+      desc(isNotNull(byCid ? placeId : cid)),
+      desc(localRankScans.createdAt),
+    )
+    .limit(1);
+  return business;
 }
 export async function setRival(
   trackerId: string,
-  identity: string,
+  identities: string[],
   pinned: boolean,
 ) {
   if (pinned)
     await db
       .insert(localRankRivals)
-      .values({ trackerId, identity })
+      .values(identities.map((identity) => ({ trackerId, identity })))
       .onConflictDoNothing();
   else
     await db
@@ -238,7 +254,7 @@ export async function setRival(
       .where(
         and(
           eq(localRankRivals.trackerId, trackerId),
-          eq(localRankRivals.identity, identity),
+          inArray(localRankRivals.identity, identities),
         ),
       );
 }

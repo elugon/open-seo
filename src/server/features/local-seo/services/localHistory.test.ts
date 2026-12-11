@@ -17,6 +17,7 @@ import {
   failLocalProfile,
 } from "./localProfileCollection";
 import { LocalSeoService } from "./LocalSeoService";
+import { LocalScheduleRepository } from "../repositories/LocalScheduleRepository";
 import { finalizeLocalCheck, prepareLocalCheck } from "./localSeoCollection";
 import { LocalSeoRepository as repo } from "../repositories/LocalSeoRepository";
 import { LocalScanStatus } from "@/shared/local-seo";
@@ -215,6 +216,37 @@ describe("multi-office history", () => {
         customer,
       ),
     ).rejects.toThrow("CONFLICT");
+  });
+  it("pauses the schedule only if the office archive commits", async () => {
+    const {
+      input: { projectId, trackerId },
+    } = await trackerAndInput();
+    const office = { projectId, trackerId, archived: true };
+    await LocalScheduleRepository.save({
+      trackerId,
+      timeZone: "Europe/Madrid",
+      localTime: "08:00",
+      maxCostCredits: 100,
+      nextCheckAt: "2030-01-01T07:00:00Z",
+    });
+    const schedule = await LocalScheduleRepository.get(projectId, trackerId);
+    await client.executeMultiple(`
+      CREATE TEMP TRIGGER reject_archive BEFORE UPDATE OF archived_at ON local_rank_trackers
+      WHEN NEW.alias = 'reject'
+      BEGIN SELECT RAISE(ABORT, 'archive failed'); END;
+    `);
+    await expect(
+      LocalSeoService.setOffice({ ...office, alias: "reject" }),
+    ).rejects.toThrow("archive failed");
+    expect(await LocalScheduleRepository.get(projectId, trackerId)).toEqual(
+      schedule,
+    );
+    await LocalSeoService.setOffice(office);
+    expect(
+      await LocalScheduleRepository.get(projectId, trackerId),
+    ).toMatchObject({
+      nextCheckAt: null,
+    });
   });
   it("keeps a pinned competitor and the original office after archiving and restoring", async () => {
     mocks.search.mockImplementation(async (points: unknown[]) =>

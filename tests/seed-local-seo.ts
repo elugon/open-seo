@@ -203,20 +203,18 @@ async function seed() {
   const config = {
     version: 1,
     center: { lat: center.latitude, lng: center.longitude },
-    keywords: [
-      {
-        keyword: "asesor fiscal terrassa",
-        points: buildLocalGrid(center, 3, 1).map(
-          ({ row, col, latitude: lat, longitude: lng }, i) => ({
-            row,
-            col,
-            lat,
-            lng,
-            rank: i + 1,
-          }),
-        ),
-      },
-    ],
+    keywords: [3, 5].map((size) => ({
+      keyword: size === 3 ? "asesor fiscal terrassa" : "gestoría terrassa",
+      points: buildLocalGrid(center, size, 1).map(
+        ({ row, col, latitude: lat, longitude: lng }, i) => ({
+          row,
+          col,
+          lat,
+          lng,
+          rank: size === 3 ? i + 1 : 7,
+        }),
+      ),
+    })),
   };
   const html = `<!doctype html><html lang="es"><body><h1>TaxFactory · Terrassa</h1>
     <figure data-widget="rank-grid"><script type="application/json">${JSON.stringify(config)}</script>

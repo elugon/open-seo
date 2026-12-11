@@ -118,17 +118,16 @@ function useSelection({ projectId, data, search }: MapProps) {
     history || rivals ? previousId : undefined,
   );
   const previousData = previous.data;
+  const failed = [current, previous].filter((query) => query.isError);
   const invalid =
     !!(search.keyword && !keyword) ||
-    current.isError ||
+    failed.length > 0 ||
     (selected && selected.scan.keywordId !== keyword?.id) ||
     ((history || rivals) &&
-      (previous.isError ||
-        (previousData &&
-          (previousData.scan.keywordId !== keyword?.id ||
-            (!selected && !current.isPending) ||
-            (selected &&
-              previousData.scan.createdAt >= selected.scan.createdAt)))));
+      previousData &&
+      (previousData.scan.keywordId !== keyword?.id ||
+        (!selected && !current.isPending) ||
+        (selected && previousData.scan.createdAt >= selected.scan.createdAt)));
 
   const loading =
     (selectedId && current.isPending) ||
@@ -145,10 +144,54 @@ function useSelection({ projectId, data, search }: MapProps) {
     earlier,
     previousId,
     previousData,
+    failed,
+    canReset: !!(search.keyword || search.scan || search.compare),
     invalid,
     loading,
   };
 }
+
+function SelectionError({
+  failed,
+  canReset,
+  onReset,
+}: {
+  failed: ReturnType<typeof useLocalScan>[];
+  canReset: boolean;
+  onReset: () => void;
+}) {
+  return (
+    <EmptyState
+      kind="error"
+      title="Medición no disponible"
+      description={
+        failed.length
+          ? "No se pudo cargar la medición seleccionada."
+          : "Revisa la oficina, la palabra clave y las fechas seleccionadas."
+      }
+      action={
+        <div className="flex flex-wrap justify-center gap-2">
+          {failed.length > 0 && (
+            <Button
+              pending={failed.some((query) => query.isFetching)}
+              onClick={() => {
+                for (const query of failed) void query.refetch();
+              }}
+            >
+              Reintentar
+            </Button>
+          )}
+          {canReset && (
+            <Button variant="outline" onClick={onReset}>
+              Volver a la última
+            </Button>
+          )}
+        </div>
+      }
+    />
+  );
+}
+
 export function LocalKeywordMap(props: MapProps) {
   const {
     projectId,
@@ -172,6 +215,8 @@ export function LocalKeywordMap(props: MapProps) {
     earlier,
     previousId,
     previousData,
+    failed,
+    canReset,
     invalid,
     loading,
   } = useSelection(props);
@@ -266,18 +311,10 @@ export function LocalKeywordMap(props: MapProps) {
         </p>
       )}
       {invalid ? (
-        <EmptyState
-          kind="error"
-          title="Medición no disponible"
-          description="La selección no pertenece a esta oficina o palabra clave, no se ha podido cargar o las fechas no son válidas."
-          action={
-            <Button
-              variant="outline"
-              onClick={() => onSearchChange({ view: search.view })}
-            >
-              Volver a la última
-            </Button>
-          }
+        <SelectionError
+          failed={failed}
+          canReset={canReset}
+          onReset={() => onSearchChange({ view: search.view })}
         />
       ) : loading ? (
         <SkeletonCard />

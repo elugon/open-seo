@@ -15,6 +15,7 @@ import { describe, expect, it } from "vitest";
 import { LocalSeoService } from "./LocalSeoService";
 import { finalizeLocalCheck } from "./localSeoCollection";
 import { LocalSeoRepository as repo } from "../repositories/LocalSeoRepository";
+import { localCompetitors } from "@/shared/local-comparisons";
 import {
   LocalPointStatus,
   LocalScanStatus,
@@ -204,6 +205,55 @@ describe("saved local SEO scans", () => {
         )
       ).rows[0]?.count,
     ).toBe(2);
+  });
+
+  it("retains a Place ID learned after a CID-only result even on later partial writes", async () => {
+    const identifiers = [
+      { cid: "b" },
+      { cid: "b", place_id: "p" },
+      { cid: "b" },
+      { place_id: "p" },
+    ];
+    mocks.search.mockResolvedValue(
+      identifiers.map((ids) => ({
+        status: "fulfilled",
+        value: [{ title: "Rival", ...ids }],
+      })),
+    );
+    const scan = await searchedScan();
+    const saved = await LocalSeoService.getScan(scan.projectId, scan.id);
+    expect(
+      saved.results.filter((r) => r.cid === "b").map((r) => r.placeId),
+    ).toEqual(["p", "p", "p"]);
+    expect(localCompetitors(saved, undefined, business, [])).toMatchObject([
+      { identity: "cid:b", summary: { found: 4 } },
+    ]);
+  });
+
+  it("pins and removes known rival aliases together within one office", async () => {
+    mocks.search.mockResolvedValue([
+      {
+        status: "fulfilled",
+        value: [{ title: "Rival", cid: "b", place_id: "p" }],
+      },
+    ]);
+    const { projectId, trackerId } = await searchedScan();
+    const office = { projectId, trackerId };
+    await LocalSeoService.setRival({
+      ...office,
+      identity: "cid:b",
+      pinned: true,
+    });
+    const tracker = await LocalSeoService.getTracker(projectId, trackerId);
+    expect(new Set(tracker.pinned)).toEqual(new Set(["cid:b", "place:p"]));
+    await LocalSeoService.setRival({
+      ...office,
+      identity: "place:p",
+      pinned: false,
+    });
+    expect(
+      (await LocalSeoService.getTracker(projectId, trackerId)).pinned,
+    ).toEqual([]);
   });
 
   it("distinguishes sparse results from failed searches and excludes failures from coverage", async () => {

@@ -4,6 +4,7 @@ import { CalendarClock } from "lucide-react";
 import { FormDialog } from "@/client/components/FormDialog";
 import { useAppForm } from "@/client/components/form/useAppForm";
 import { Button } from "@/client/components/ui/button";
+import { getErrorCode } from "@/client/lib/error-messages";
 import {
   getLocalSchedule,
   updateLocalSchedule,
@@ -17,6 +18,18 @@ import { localScheduleSchema } from "@/types/schemas/local-schedule";
 
 type Props = { projectId: string; trackerId: string; costCredits: number };
 type Schedule = Awaited<ReturnType<typeof getLocalSchedule>>;
+
+function scheduleError(error: unknown, pausing: boolean) {
+  if (pausing) return "No se pudo pausar la programación. Vuelve a intentarlo.";
+  switch (getErrorCode(error)) {
+    case "CONFLICT":
+      return "Hay una medición en curso. Vuelve a intentarlo cuando termine.";
+    case "VALIDATION_ERROR":
+      return "Comprueba la fecha, las palabras clave y el límite de créditos.";
+    default:
+      return "No se pudo guardar la programación. Vuelve a intentarlo.";
+  }
+}
 
 export function LocalSchedule({ projectId, trackerId, costCredits }: Props) {
   const [open, setOpen] = useState(false);
@@ -261,8 +274,7 @@ function ScheduleEditor({
           </form.Subscribe>
           {save.isError && (
             <p role="alert" className="text-sm text-destructive">
-              No se pudo actualizar la programación. Comprueba la fecha, las
-              palabras clave y el límite.
+              {scheduleError(save.error, save.variables === null)}
             </p>
           )}
         </form.Form>

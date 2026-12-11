@@ -21,6 +21,11 @@ import {
 import { EmptyState } from "@/client/components/EmptyState";
 import { localPointLabel, LocalScanStatus } from "@/shared/local-seo";
 import {
+  localScheduleDate,
+  localScheduleDay,
+  localScheduleInstant,
+} from "@/shared/local-schedule";
+import {
   compareLocalScans,
   sameLocalArea,
   summarizeLocalPoints,
@@ -35,8 +40,7 @@ import {
   type LocalTrackerData,
 } from "./localDisplay";
 
-const day = (date: string) =>
-  new Date(date).toLocaleDateString("sv-SE", { timeZone: "Europe/Madrid" });
+const timeZone = "Europe/Madrid";
 
 const changeLabels = {
   improved: "Mejora",
@@ -104,13 +108,18 @@ export function LocalEvolution({
           : null,
     });
   }
-  const published = activity.data?.filter((item) => item.shared) ?? [];
-  const milestones = published.filter(
-    (item) =>
-      item.occurredOn >=
-        day(previous?.scan.createdAt ?? current.scan.createdAt) &&
-      item.occurredOn <= day(current.scan.createdAt),
+  const firstDay = localScheduleDate(
+    previous?.scan.createdAt ?? current.scan.createdAt,
+    timeZone,
   );
+  const lastDay = localScheduleDate(current.scan.createdAt, timeZone);
+  const milestones =
+    activity.data?.filter(
+      (item) =>
+        item.shared &&
+        item.occurredOn >= firstDay &&
+        item.occurredOn <= lastDay,
+    ) ?? [];
 
   return (
     <>
@@ -234,12 +243,21 @@ export function LocalEvolution({
                 dataKey="timestamp"
                 type="number"
                 scale="time"
-                domain={["dataMin", "dataMax"]}
+                domain={[
+                  Date.parse(localScheduleInstant(firstDay, "00:00", timeZone)),
+                  Date.parse(
+                    localScheduleInstant(
+                      localScheduleDay(lastDay, 1),
+                      "00:00",
+                      timeZone,
+                    ),
+                  ) - 1,
+                ]}
                 tickFormatter={(timestamp: number) =>
                   new Date(timestamp).toLocaleDateString("es-ES", {
                     month: "short",
                     day: "numeric",
-                    timeZone: "Europe/Madrid",
+                    timeZone,
                   })
                 }
               />
@@ -281,6 +299,7 @@ export function LocalEvolution({
                   <span className="text-muted-foreground">
                     {new Date(item.occurredOn + "T12:00Z").toLocaleDateString(
                       "es-ES",
+                      { timeZone },
                     )}{" "}
                     · {item.category}
                   </span>{" "}

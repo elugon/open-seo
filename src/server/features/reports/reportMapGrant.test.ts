@@ -6,6 +6,8 @@ import {
   verifyReportMapGrant,
 } from "./reportMapGrant";
 
+vi.mock("@/shared/open-map-origin", () => ({ useGoogleBasemap: false }));
+
 const reportWithGrid = `<!doctype html><html><body>
 <figure data-widget="rank-grid"><script type="application/json">{"version":1,"center":{"lat":40.44,"lng":-79.99},"keywords":[{"keyword":"self storage","points":[{"row":0,"col":0,"lat":40.458,"lng":-80.013,"rank":3},{"row":2,"col":2,"lat":40.422,"lng":-79.967,"rank":null}]}]}</script><svg></svg></figure>
 </body></html>`;

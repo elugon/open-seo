@@ -159,7 +159,8 @@ function el<K extends keyof HTMLElementTagNameMap>(
 }
 
 function pointKey(p: GridPoint) {
-  return `${p.row},${p.col}`;
+  // The same location has different row/column indices on 3×3 and 5×5 grids.
+  return `${p.lat},${p.lng}`;
 }
 
 // A button under the zoom control that brings back the fitted view.
@@ -184,14 +185,21 @@ function render(figure: HTMLElement, cfg: RankGridConfig, grant?: string) {
   // area, so the map's zoom and panning stay inside both.
   const granted = grant ? readMapGrant(grant) : null;
   if (grant && !granted) return;
-  // Every distinct point across keywords, keyed by grid cell.
+  // Index once for the mean, the keyword filter and the point popup.
   const cells = new Map<string, GridPoint>();
-  for (const k of cfg.keywords)
-    for (const p of k.points)
-      if (!cells.has(pointKey(p))) {
+  const grids: { keyword: string; byLocation: Map<string, GridPoint> }[] = [];
+  for (const { keyword, points } of cfg.keywords) {
+    const byLocation = new Map<string, GridPoint>();
+    for (const p of points) {
+      const key = pointKey(p);
+      if (!cells.has(key)) {
         if (cells.size >= MAX_CELLS) return;
-        cells.set(pointKey(p), p);
+        cells.set(key, p);
       }
+      byLocation.set(key, p);
+    }
+    grids.push({ keyword, byLocation });
+  }
   const points = [...cells.values()];
   if (points.length === 0) return;
 
@@ -209,19 +217,16 @@ function render(figure: HTMLElement, cfg: RankGridConfig, grant?: string) {
   // dialog snapshots the page, and the drawing is what a PDF should carry.
   if (grant) fallback?.classList.add("osw-fallback");
 
-  const rows = points.map((p) => p.row);
-  const cols = points.map((p) => p.col);
-  const midRow = (Math.min(...rows) + Math.max(...rows)) / 2;
-  const midCol = (Math.min(...cols) + Math.max(...cols)) / 2;
   const bounds = L.latLngBounds(points.map((p) => [p.lat, p.lng]));
+  const center = bounds.getCenter();
 
   // A keyword with no entry at a point had its search fail there (the skill
   // leaves it out), so it counts toward nothing rather than as a miss.
-  const valueAt = (p: GridPoint, selected: string) => {
-    const matches = cfg.keywords
+  const valueAt = (key: string, selected: string) => {
+    const matches = grids
       .filter((k) => selected === ALL || k.keyword === selected)
-      .flatMap((k) => k.points.filter((q) => pointKey(q) === pointKey(p)))
-      .map((q) => q.rank);
+      .map((k) => k.byLocation.get(key)?.rank)
+      .filter((rank) => rank !== undefined);
     if (!matches.length) return undefined;
     const ranks = matches.filter((rank) => rank !== null);
     if (ranks.length === 0) return null;
@@ -292,11 +297,13 @@ function render(figure: HTMLElement, cfg: RankGridConfig, grant?: string) {
   const draw = (selected: string) => {
     for (const m of markers) m.remove();
     markers.length = 0;
-    for (const p of points) {
-      const v = valueAt(p, selected);
+    const selectedGrid = grids.find((grid) => grid.keyword === selected);
+    for (const [key, location] of cells) {
+      const p = selectedGrid?.byLocation.get(key) ?? location;
+      const v = valueAt(key, selected);
       if (v === undefined) continue;
       const fill = rankFill(v);
-      const isHome = p.row === midRow && p.col === midCol;
+      const isHome = center.equals([p.lat, p.lng], 1e-7);
       const decimal = selected === ALL && cfg.keywords.length > 1;
       const icon = L.divIcon({
         className: "leaflet-div-icon",
@@ -319,8 +326,8 @@ function render(figure: HTMLElement, cfg: RankGridConfig, grant?: string) {
         ` · ${p.lat.toFixed(4)}, ${p.lng.toFixed(4)}`,
       );
       const table = el("table");
-      for (const k of cfg.keywords) {
-        const q = k.points.find((c) => pointKey(c) === pointKey(p));
+      for (const k of grids) {
+        const q = k.byLocation.get(key);
         const tr = el("tr");
         tr.append(
           el("td", undefined, k.keyword),

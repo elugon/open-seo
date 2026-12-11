@@ -1,5 +1,6 @@
-import { and, asc, desc, eq, inArray, lt, or } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, lt, or, sql } from "drizzle-orm";
 import { db } from "@/db";
+import { getScanCheck, getScanSnapshot } from "./localScanQueries";
 import { getKeywords, saveKeywords } from "./localKeywordQueries";
 import { runBatch } from "@/db/runBatch";
 import {
@@ -31,7 +32,7 @@ import {
   configs,
   updateOffice,
   listRivals,
-  hasBusiness,
+  findRival,
   setRival,
 } from "./localOfficeQueries";
 async function getTracker(projectId: string, trackerId: string) {
@@ -168,23 +169,6 @@ async function listScans(
     .orderBy(desc(localRankScans.createdAt), desc(localRankScans.id));
 }
 
-async function getScan(projectId: string, scanId: string) {
-  return (
-    (
-      await db
-        .select()
-        .from(localRankScans)
-        .where(
-          and(
-            eq(localRankScans.projectId, projectId),
-            eq(localRankScans.id, scanId),
-          ),
-        )
-        .limit(1)
-    )[0] ?? null
-  );
-}
-
 async function getActiveCheck(projectId: string, trackerId: string) {
   return (
     (
@@ -277,7 +261,16 @@ async function savePoint(
 ) {
   await runBatch((tx) => [
     ...businesses.map((business) =>
-      tx.insert(localRankBusinesses).values(business).onConflictDoNothing(),
+      tx
+        .insert(localRankBusinesses)
+        .values(business)
+        .onConflictDoUpdate({
+          target: localRankBusinesses.id,
+          set: {
+            cid: sql`coalesce(${localRankBusinesses.cid}, excluded.cid)`,
+            placeId: sql`coalesce(${localRankBusinesses.placeId}, excluded.place_id)`,
+          },
+        }),
     ),
     ...rankings.map((result) =>
       tx
@@ -321,47 +314,13 @@ async function failPendingPoints(scanId: string, error: string) {
     );
 }
 
-async function getScanResults(projectId: string, scanId: string) {
-  return db
-    .select({
-      pointId: localRankResults.pointId,
-      id: localRankBusinesses.id,
-      title: localRankBusinesses.title,
-      cid: localRankBusinesses.cid,
-      placeId: localRankBusinesses.placeId,
-      address: localRankBusinesses.address,
-      rating: localRankBusinesses.rating,
-      reviews: localRankBusinesses.reviews,
-      rank: localRankResults.rank,
-    })
-    .from(localRankResults)
-    .innerJoin(
-      localRankPoints,
-      eq(localRankPoints.id, localRankResults.pointId),
-    )
-    .innerJoin(localRankScans, eq(localRankScans.id, localRankPoints.scanId))
-    .innerJoin(
-      localRankBusinesses,
-      eq(localRankBusinesses.id, localRankResults.businessId),
-    )
-    .where(
-      and(
-        eq(localRankScans.projectId, projectId),
-        eq(localRankScans.id, scanId),
-      ),
-    )
-    .orderBy(asc(localRankResults.rank));
-}
-
-// Limit the point aggregation to the two latest checks per office, irrespective
-// of the size of the project's historical archive.
 export const LocalSeoRepository = {
   configs,
   listOffices,
   recentOfficeSummaries,
   updateOffice,
   listRivals,
-  hasBusiness,
+  findRival,
   setRival,
   listTrackers,
   getTracker,
@@ -375,7 +334,8 @@ export const LocalSeoRepository = {
   getScansForCheck,
   getScanSummaries,
   listScans,
-  getScan,
+  getScanCheck,
+  getScanSnapshot,
   getActiveCheck,
   createCheck,
   updateCheck,
@@ -384,5 +344,4 @@ export const LocalSeoRepository = {
   savePoint,
   failPoint,
   failPendingPoints,
-  getScanResults,
 };

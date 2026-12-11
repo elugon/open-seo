@@ -168,12 +168,21 @@ export function sameLocalBusiness(row: Office, office: Office) {
   );
 }
 
+export function localBusinessIdentities({ cid, placeId }: Office) {
+  const identities: string[] = [];
+  if (cid) identities.push("cid:" + cid);
+  if (placeId) identities.push("place:" + placeId);
+  return identities;
+}
+
 function businessGrid(data: Observation, business: Office) {
-  const ranks = new Map(
-    data.results
-      .filter((r) => sameLocalBusiness(r, business))
-      .map((r) => [r.pointId, r.rank]),
-  );
+  const ranks = new Map<string, number>();
+  for (const result of data.results) {
+    if (!sameLocalBusiness(result, business)) continue;
+    const best = ranks.get(result.pointId);
+    if (best === undefined || result.rank < best)
+      ranks.set(result.pointId, result.rank);
+  }
   return data.points.map((point) => ({
     ...point,
     rank: ranks.get(point.id) ?? null,
@@ -185,6 +194,7 @@ export function localCompetitors(
   previous: Observation | undefined,
   target: Office,
   offices: Office[],
+  pinned: string[] = [],
 ) {
   const comparison = previous && compareLocalScans(previous, current);
   const businesses = new Map<string, Result>();
@@ -208,7 +218,7 @@ export function localCompetitors(
     const placeId = entry.placeId ?? (cid ? byCid.get(cid) : null) ?? null;
     const row = { ...entry, cid, placeId };
     if ((!cid && !row.placeId) || sameLocalBusiness(row, target)) continue;
-    const identity = cid ? "cid:" + cid : "place:" + row.placeId;
+    const [identity] = localBusinessIdentities(row);
     if (!businesses.has(identity)) businesses.set(identity, row);
   }
   const rivals = Array.from(businesses, ([identity, business]) => {
@@ -235,6 +245,9 @@ export function localCompetitors(
     }
     return {
       identity,
+      pinned: localBusinessIdentities(business).some((id) =>
+        pinned.includes(id),
+      ),
       business,
       points,
       summary,

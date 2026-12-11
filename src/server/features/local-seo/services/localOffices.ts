@@ -1,6 +1,7 @@
 import { groupBy } from "remeda";
 import type { z } from "zod";
 import {
+  localBusinessIdentities,
   sameLocalArea,
   top3Delta,
   summarizeLocalRanks,
@@ -13,7 +14,6 @@ import type {
 } from "@/types/schemas/local-seo";
 import { LocalSeoRepository as repo } from "../repositories/LocalSeoRepository";
 import { LocalProfileService } from "./LocalProfileService";
-import { LocalScheduleRepository } from "../repositories/LocalScheduleRepository";
 
 type Recent = Awaited<ReturnType<typeof repo.recentOfficeSummaries>>;
 function coverage(scans: Recent["scans"]) {
@@ -80,19 +80,19 @@ export async function setOffice(input: z.infer<typeof localOfficeSchema>) {
   const { projectId, trackerId, alias, archived } = input;
   const tracker = await repo.getTracker(projectId, trackerId);
   if (!tracker) throw new AppError("NOT_FOUND");
-  if (archived && !tracker.archivedAt) {
-    if (await repo.getActiveCheck(projectId, trackerId))
-      throw new AppError("CONFLICT");
-    await LocalScheduleRepository.pause(projectId, trackerId);
-  }
+  const changesArchive =
+    archived !== undefined && archived !== Boolean(tracker.archivedAt);
+  if (!changesArchive && alias === undefined) return;
+  if (
+    changesArchive &&
+    archived &&
+    (await repo.getActiveCheck(projectId, trackerId))
+  )
+    throw new AppError("CONFLICT");
   await repo.updateOffice(projectId, trackerId, {
     ...(alias !== undefined ? { alias } : {}),
-    ...(archived !== undefined
-      ? {
-          archivedAt: archived
-            ? (tracker.archivedAt ?? new Date().toISOString())
-            : null,
-        }
+    ...(changesArchive
+      ? { archivedAt: archived ? new Date().toISOString() : null }
       : {}),
   });
 }
@@ -105,7 +105,11 @@ export async function setRival({
 }: z.infer<typeof localRivalSchema>) {
   const tracker = await repo.getTracker(projectId, trackerId);
   if (!tracker || tracker.archivedAt) throw new AppError("NOT_FOUND");
-  if (pinned && !(await repo.hasBusiness(projectId, trackerId, identity)))
-    throw new AppError("VALIDATION_ERROR");
-  await repo.setRival(trackerId, identity, pinned);
+  const rival = await repo.findRival(projectId, trackerId, identity);
+  if (pinned && !rival) throw new AppError("VALIDATION_ERROR");
+  await repo.setRival(
+    trackerId,
+    rival ? localBusinessIdentities(rival) : [identity],
+    pinned,
+  );
 }

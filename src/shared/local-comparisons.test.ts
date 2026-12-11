@@ -129,3 +129,59 @@ it("joins a partial CID to the office Place ID before classifying a business", (
     { identity: "cid:b", own: true, summary: { found: 3 } },
   ]);
 });
+
+it("keeps the best position when a point lists both identifiers separately", () => {
+  const row = {
+    cid: "b",
+    placeId: "p",
+    pointId: "0",
+    rank: 2,
+    title: "Rival",
+    rating: null,
+    reviews: null,
+  };
+  const rivals = localCompetitors(
+    {
+      ...observation([3, 5]),
+      results: [
+        { ...row, placeId: null },
+        { ...row, cid: null, rank: 7 },
+        { ...row, pointId: "1", rank: 8 },
+      ],
+    },
+    undefined,
+    { cid: "a", placeId: null },
+    [],
+  );
+  expect(rivals).toMatchObject([
+    { points: [{ rank: 2 }, { rank: 8 }], summary: { top3: 1 } },
+  ]);
+});
+
+it("keeps a Place ID starred when a comparison supplies its CID, never matching by title", () => {
+  const row = {
+    cid: null,
+    placeId: "p",
+    pointId: "0",
+    rank: 1,
+    title: "Rival",
+    rating: null,
+    reviews: null,
+  };
+  const current = {
+    ...observation([2]),
+    results: [row, { ...row, placeId: "other", rank: 5 }],
+  };
+  const previous = { ...observation([3]), results: [{ ...row, cid: "b" }] };
+  for (const comparison of [undefined, previous]) {
+    expect(
+      localCompetitors(
+        current,
+        comparison,
+        { cid: "a", placeId: null },
+        [],
+        ["place:p"],
+      ),
+    ).toMatchObject([{ pinned: true }, { pinned: false }]);
+  }
+});

@@ -346,28 +346,25 @@ async function startCheck(
 }
 
 async function getScan(projectId: string, scanId: string, trackerId?: string) {
-  const scan = await repo.getScan(projectId, scanId);
-  if (!scan || (trackerId && scan.trackerId !== trackerId))
-    throw new AppError(
-      "VALIDATION_ERROR",
-      "Local SEO scan not found in this project.",
-    );
-  const check = await repo.getCheck(projectId, scan.checkId);
-  if (check) await reconcileCheck(check);
-  // Every point's businesses come with the scan (at most 25 × 20 rows), so
-  // switching points never waits on a request.
-  const [points, results, [config]] = await Promise.all([
-    repo.getPoints(scan.id),
-    repo.getScanResults(projectId, scan.id),
-    repo.configs(projectId, scan.trackerId, [scan.checkId]),
-  ]);
-  return {
-    createdAt: scan.createdAt,
-    config: config ?? null,
-    scan: (await repo.getScan(projectId, scanId)) ?? scan,
-    points,
-    results,
-  };
+  const check = await repo.getScanCheck(projectId, scanId, trackerId);
+  if (check) {
+    await reconcileCheck(check);
+    // The configuration is immutable for this check, unlike the live grid.
+    const [snapshot, [config]] = await Promise.all([
+      repo.getScanSnapshot(projectId, scanId, check.id),
+      repo.configs(projectId, check.trackerId, [check.id]),
+    ]);
+    if (snapshot)
+      return {
+        ...snapshot,
+        createdAt: snapshot.scan.createdAt,
+        config: config ?? null,
+      };
+  }
+  throw new AppError(
+    "VALIDATION_ERROR",
+    "Local SEO scan not found in this project.",
+  );
 }
 
 export const LocalSeoService = {

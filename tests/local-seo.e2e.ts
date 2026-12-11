@@ -35,6 +35,25 @@ async function signIn(
   );
 }
 
+test("the implicit latest scan can be retried without changing the selected office or date", async ({
+  page,
+}) => {
+  await signIn(page, "viewer");
+  let interrupted = false;
+  await page.route("**/_serverFn/**", async (route) => {
+    if (!interrupted && route.request().postData()?.includes('"scanId"')) {
+      interrupted = true;
+      return route.abort("failed");
+    }
+    return route.fallback();
+  });
+  const url = `${offices}/${terrassa}`;
+  await page.goto(url);
+  await page.getByRole("button", { name: "Reintentar", exact: true }).click();
+  await expect(page.locator(".local-rank-marker")).toHaveCount(25);
+  await expect(page).toHaveURL(url);
+});
+
 test("an owner can inspect both grids without leaking point or keyword selections", async ({
   page,
 }) => {
@@ -134,6 +153,19 @@ test("public sharing checks the token and untrusted report scripts stay blocked"
     frame.getByRole("heading", { name: "TaxFactory · Terrassa" }),
   ).toBeVisible();
   await expect(frame.locator(".osw-map")).toBeVisible();
+  // The center is (1,1) and (2,2) respectively. Only the same geographic
+  // point should contribute to the mean of the two measurements.
+  const pins = frame.locator(".osw-pin");
+  const center = frame.locator(".osw-pin.home");
+  await expect(pins).toHaveCount(25);
+  await expect(center).toHaveText("6");
+  const keyword = frame.getByRole("combobox", { name: "Palabras clave" });
+  await keyword.selectOption("asesor fiscal terrassa");
+  await expect(pins).toHaveCount(9);
+  await expect(center).toHaveText("5");
+  await keyword.selectOption("gestoría terrassa");
+  await expect(pins).toHaveCount(25);
+  await expect(center).toHaveText("7");
   await expect(page.locator("iframe")).not.toHaveAttribute(
     "sandbox",
     /allow-same-origin/,
@@ -168,6 +200,22 @@ test("live OpenFreeMap loads in the application and both report sandboxes", asyn
     page.frameLocator("iframe").locator(".osw-map.local-map-ready canvas"),
   ).toBeVisible();
   expect(errors).toEqual([]);
+});
+
+test("activity remains on the chart when the final scan was taken before noon", async ({
+  page,
+}) => {
+  await signIn(page, "viewer");
+  await page.goto(`${offices}/${terrassa}?view=history`);
+  const end = page.getByRole("combobox", { name: "Hasta", exact: true });
+  await end.selectOption({ index: 4 });
+  await expect(end.locator("option:checked")).toHaveText(/11 dic 2026/);
+  await expect(
+    page.getByText(/Revisión de servicios de Terrassa/),
+  ).toBeVisible();
+  await expect(page.locator("line.recharts-reference-line-line")).toHaveCount(
+    1,
+  );
 });
 
 test("history pagination preserves the initial measurement and linked points", async ({

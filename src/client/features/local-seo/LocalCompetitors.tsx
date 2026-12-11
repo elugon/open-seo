@@ -56,10 +56,9 @@ export function LocalCompetitors({
     previous,
     data.tracker,
     data.offices,
+    data.pinned,
   );
-  const visible = onlyPinned
-    ? rivals.filter((rival) => data.pinned.includes(rival.identity))
-    : rivals;
+  const visible = onlyPinned ? rivals.filter((rival) => rival.pinned) : rivals;
   const selected = visible.find((row) => row.identity === chosen) ?? visible[0];
   const point = selected?.points.find((p) => p.id === pointId);
   if (!rivals.length)
@@ -118,8 +117,7 @@ export function LocalCompetitors({
             </TableHeader>
             <TableBody>
               {visible.map((row) => {
-                const { business, summary, identity, trend } = row;
-                const pinned = data.pinned.includes(identity);
+                const { business, summary, identity, trend, pinned } = row;
                 return (
                   <TableRow
                     key={identity}
