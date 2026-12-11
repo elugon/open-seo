@@ -293,7 +293,7 @@ type UtcScheduleTime = {
  * zone's offset right now: the anchor is fixed in UTC afterwards anyway, so a
  * pick made just before a clock change is an hour off from its first run on.
  */
-function scheduleTimeInUtc(
+export function scheduleTimeInUtc(
   scheduleTime: RankCheckScheduleTime,
   now: number,
 ): UtcScheduleTime {

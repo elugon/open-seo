@@ -43,7 +43,7 @@ import {
 } from "./shared";
 import type { ProjectMarket } from "@/client/features/projects/types";
 import { DEFAULT_LOCATION_CODE } from "@/shared/keyword-locations";
-import { scheduleLabel } from "@/shared/rank-tracking";
+import { aiScheduleLabel } from "@/shared/ai-visibility-schedule";
 import { InsufficientCreditsError } from "@/client/features/billing/InsufficientCreditsError";
 
 export function PromptTrackingPage({
@@ -208,7 +208,7 @@ function PromptTrackingContent({
                     </h2>
                     <Badge variant={tracker?.enabled ? "success" : "secondary"}>
                       {tracker?.enabled
-                        ? `${scheduleLabel(tracker.scheduleInterval)} tracking`
+                        ? `${aiScheduleLabel(tracker.scheduleInterval)} tracking`
                         : "Paused"}
                     </Badge>
                   </div>

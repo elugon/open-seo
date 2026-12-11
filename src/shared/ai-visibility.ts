@@ -16,6 +16,8 @@ export type {
   AiTrend,
 } from "./ai-visibility-result-types";
 import type { AiSource } from "./ai-visibility-result-types";
+import type { AiScheduleInterval } from "./ai-visibility-schedule";
+export type { AiScheduleInterval } from "./ai-visibility-schedule";
 import type {
   GeminiApiEstimate,
   GeminiApiModelVerification,
@@ -78,7 +80,6 @@ export const AI_RECORD_COST_USD = 0.0012;
  * AI Mode is one live AI Mode SERP task.
  */
 export const AI_LIVE_RECORD_COST_USD = 0.004;
-export type AiScheduleInterval = "daily" | "weekly" | "monthly";
 export type AiObservationStatus = "pending" | "completed" | "failed";
 /** Prompts without a chosen topic are grouped here. */
 export const AI_DEFAULT_TOPIC = "General";

@@ -6,15 +6,18 @@ import { activeAiPrompts } from "./aiVisibilityConfiguration";
 import type { BillingCustomerContext } from "@/server/billing/subscription";
 import type { AiRun } from "@/shared/ai-visibility";
 import type { SetAiScheduleInput } from "@/types/schemas/ai-visibility";
-import { computeNextCheckAt } from "@/shared/rank-tracking";
+import {
+  computeNextAiCheckAt,
+  THREE_TIMES_MONTHLY,
+} from "@/shared/ai-visibility-schedule";
 import { requireConfiguration } from "./aiVisibilityMutation";
 import { getTracker } from "./aiVisibilityState";
 import { requireLegacyWebCost, startRun } from "./aiVisibilityRuns";
 import { hasDataforseoAccess } from "@/server/lib/provider-access";
 
 /**
- * Enables, reschedules or pauses tracking. The first enable also collects a
- * baseline now; an overdue next check is picked up by the scheduler.
+ * Enables, reschedules or pauses tracking. A new three-times-monthly schedule
+ * waits for the scheduler; other cadences can collect a baseline now.
  */
 export async function setSchedule(
   input: SetAiScheduleInput,
@@ -44,12 +47,19 @@ export async function setSchedule(
     requireLegacyWebCost(tracker, quote.legacy.scheduled.costUsd);
   }
   const scheduleInterval = input.scheduleInterval ?? tracker.scheduleInterval;
+  // When moving an existing tracker to fixed calendar days, keep its UTC time.
+  const previous = tracker.nextCheckAt && new Date(tracker.nextCheckAt);
+  const time =
+    input.scheduleTime ??
+    (scheduleInterval === THREE_TIMES_MONTHLY && previous
+      ? { hour: previous.getUTCHours(), minute: previous.getUTCMinutes() }
+      : undefined);
   // The stored next check is the chosen slot. An unchanged schedule keeps it.
   const nextCheckAt =
     input.scheduleTime ||
     scheduleInterval !== tracker.scheduleInterval ||
     !tracker.nextCheckAt
-      ? computeNextCheckAt(scheduleInterval, null, input.scheduleTime)
+      ? computeNextAiCheckAt(scheduleInterval, null, time)
       : tracker.nextCheckAt;
   await repo.updateTracker(tracker.id, {
     enabled: true,
@@ -58,7 +68,10 @@ export async function setSchedule(
     lastSkipReason: null,
   });
   let run: AiRun | null = null;
-  if (!(await repo.getLatestScheduledRun(input.projectId))) {
+  if (
+    scheduleInterval !== THREE_TIMES_MONTHLY &&
+    !(await repo.getLatestScheduledRun(input.projectId))
+  ) {
     try {
       run = await startRun(config, "baseline", billing);
     } catch (error) {

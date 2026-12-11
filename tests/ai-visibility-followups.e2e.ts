@@ -1,20 +1,15 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import {
-  expect,
-  test,
-  type APIRequest,
-  type APIRequestContext,
-} from "@playwright/test";
+import { expect, test, type APIRequestContext } from "@playwright/test";
 import { z } from "zod";
 import {
   geminiApiFixtureStatements,
   verifyGeminiApiPilot,
   verifyOpenRouterHttpRun,
 } from "./ai-visibility-gemini-api-fixture";
-import { createApiKey } from "./mcp-isolation/auth";
-import { callTool, structured, type Credential } from "./mcp-isolation/mcp";
-import { createdProjectSchema } from "./mcp-isolation/schemas";
+import { verifyThreeChecksSchedule } from "./ai-visibility-schedule-fixture";
+import { makeTenant, project } from "./ai-visibility-e2e-auth";
+import { callTool, structured } from "./mcp-isolation/mcp";
 
 // pnpm test:e2e:ai-followups
 // Run in a disposable worktree with its own local D1. The fixture creates
@@ -34,45 +29,6 @@ const engines = [
     units: 2,
   },
 ].map((item) => ({ ...item, id: randomUUID() }));
-
-async function makeTenant(request: APIRequest, baseURL: string, label: string) {
-  const name = `Follow-up ${label}`;
-  const email = `followups-${randomUUID()}@example.com`;
-  const password = randomUUID();
-  const api = await request.newContext({
-    baseURL,
-    extraHTTPHeaders: { Origin: baseURL },
-  });
-  const operator = process.env.PLAYWRIGHT_FOLLOWUP_OPERATOR;
-  if (!operator)
-    throw new Error("Run with tests/playwright.followups.config.ts");
-  const create = await api.post("/api/standalone/admin", {
-    headers: { "x-openseo-operator-secret": operator },
-    data: { command: "create-user", name, email, password },
-  });
-  await expect(create).toBeOK();
-  const login = await api.post("/api/auth/sign-in/email", {
-    data: { email, password },
-  });
-  await expect(login).toBeOK();
-  const key = await createApiKey(
-    { api, baseURL, label, name, email, password },
-    name,
-  );
-  return { api, key };
-}
-
-async function project(api: APIRequestContext, key: Credential, name: string) {
-  const result = await callTool(api, key, {
-    name: "create_project",
-    arguments: { name, domain: "example.com" },
-  });
-  return z
-    .uuid()
-    .parse(
-      structured(result, createdProjectSchema, "create_project").project.id,
-    );
-}
 
 let owner: Awaited<ReturnType<typeof makeTenant>>;
 let other: typeof owner;
@@ -418,4 +374,19 @@ test("both OpenRouter series keep web coverage separate and expose verified expl
 
 test("authenticates, quotes, activates and runs both API series against HTTP fixtures", async () => {
   await verifyOpenRouterHttpRun(ownerCall, promptId);
+});
+
+test("saves three monthly checks through MCP without starting a baseline", async ({
+  browser,
+  baseURL,
+}) => {
+  const calendarProjectId = await project(anon, owner.key, "Calendar schedule");
+  await verifyThreeChecksSchedule({
+    projectId: calendarProjectId,
+    call: (name, args) =>
+      ownerCall(name, { ...args, projectId: calendarProjectId }),
+    browser,
+    baseURL,
+    storageState: await owner.api.storageState(),
+  });
 });

@@ -7,6 +7,7 @@ import {
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 import { projects } from "./app.schema";
+import { AI_SCHEDULE_INTERVALS } from "@/shared/ai-visibility-schedule";
 
 // One tracker per project. Brand name, domain and competitors come from the
 // project and its competitors when each answer is matched.
@@ -45,7 +46,7 @@ export const aiTrackers = sqliteTable(
       .default(false),
     openaiApiMaxCostMicros: integer("openai_api_max_cost_micros"),
     scheduleInterval: text("schedule_interval", {
-      enum: ["daily", "weekly", "monthly"],
+      enum: AI_SCHEDULE_INTERVALS,
     })
       .notNull()
       .default("weekly"),

@@ -1,7 +1,7 @@
 import { CalendarClock, Pause } from "lucide-react";
 import { Button } from "@/client/components/ui/button";
 import type { AiTracker } from "@/shared/ai-visibility";
-import { scheduleLabel } from "@/shared/rank-tracking";
+import { aiScheduleLabel } from "@/shared/ai-visibility-schedule";
 import { aiDate } from "./shared";
 
 /** The schedule section of Tracking settings. Changes go through a cost review. */
@@ -24,7 +24,7 @@ export function TrackingScheduleSummary({
       {tracker.enabled ? (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border p-3">
           <p className="text-sm">
-            {scheduleLabel(tracker.scheduleInterval)}
+            {aiScheduleLabel(tracker.scheduleInterval)}
             <span className="text-muted-foreground">
               {" "}
               · Next run {aiDate(tracker.nextCheckAt)}

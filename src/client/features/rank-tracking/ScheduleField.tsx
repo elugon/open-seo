@@ -16,6 +16,11 @@ import {
 } from "@/client/components/ui/select";
 import type { RankTrackingConfig } from "@/types/schemas/rank-tracking";
 import {
+  aiScheduleLabel,
+  THREE_TIMES_MONTHLY,
+  type AiScheduleInterval,
+} from "@/shared/ai-visibility-schedule";
+import {
   WEEKDAYS,
   browserTimeZoneLabel,
   describeSchedule,
@@ -30,6 +35,10 @@ const SCHEDULE_ITEMS: { value: Schedule; label: string }[] = [
   { value: "monthly", label: "Monthly (end of month)" },
   { value: "manual", label: "Manual only" },
 ];
+const AI_SCHEDULE_ITEMS = [
+  ...SCHEDULE_ITEMS.filter((item) => item.value !== "manual"),
+  { value: THREE_TIMES_MONTHLY, label: aiScheduleLabel(THREE_TIMES_MONTHLY) },
+];
 
 const WEEKDAY_ITEMS = WEEKDAYS.map((day, index) => ({
   value: index,
@@ -37,25 +46,25 @@ const WEEKDAY_ITEMS = WEEKDAYS.map((day, index) => ({
 }));
 
 type Props = {
-  schedule: Schedule;
-  onScheduleChange: (schedule: Schedule) => void;
   scheduleTime: LocalScheduleTime;
   onScheduleTimeChange: (scheduleTime: LocalScheduleTime) => void;
-  /** AI visibility pauses tracking instead of offering a manual schedule. */
-  allowManual?: boolean;
-};
+} & (
+  | {
+      kind: "ai";
+      schedule: AiScheduleInterval;
+      onScheduleChange: (schedule: AiScheduleInterval) => void;
+    }
+  | {
+      kind?: "rank";
+      schedule: Schedule;
+      onScheduleChange: (schedule: Schedule) => void;
+    }
+);
 
-export function ScheduleField({
-  schedule,
-  onScheduleChange,
-  scheduleTime,
-  onScheduleTimeChange,
-  allowManual = true,
-}: Props) {
+export function ScheduleField(props: Props) {
+  const { schedule, scheduleTime, onScheduleTimeChange } = props;
   const id = useId();
-  const items = allowManual
-    ? SCHEDULE_ITEMS
-    : SCHEDULE_ITEMS.filter((item) => item.value !== "manual");
+  const items = props.kind === "ai" ? AI_SCHEDULE_ITEMS : SCHEDULE_ITEMS;
   const [showScheduleTime, setShowScheduleTime] = useState(false);
 
   return (
@@ -65,7 +74,12 @@ export function ScheduleField({
         items={items}
         value={schedule}
         onValueChange={(value) => {
-          if (value) onScheduleChange(value);
+          if (!value) return;
+          if (props.kind === "ai") {
+            if (value !== "manual") props.onScheduleChange(value);
+          } else if (value !== THREE_TIMES_MONTHLY) {
+            props.onScheduleChange(value);
+          }
         }}
       >
         <SelectTrigger id={id} className="w-full">
