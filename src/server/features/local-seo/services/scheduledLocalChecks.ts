@@ -4,6 +4,7 @@ import { FeatureFlag, isFeatureFlagOn } from "@/server/lib/featureFlags";
 import { isHostedServerAuthMode } from "@/server/lib/runtime-env";
 import { localScheduleDate, nextLocalCheckAt } from "@/shared/local-schedule";
 import { LocalScanStatus } from "@/shared/local-seo";
+import { MAX_LOCAL_SEARCHES } from "@/types/schemas/local-seo";
 import { LocalScheduleRepository as repo } from "../repositories/LocalScheduleRepository";
 import { LocalSeoService } from "./LocalSeoService";
 
@@ -122,8 +123,8 @@ export async function runScheduledLocalChecks() {
   if (await isFeatureFlagOn(FeatureFlag.PauseScheduledRankChecks)) return;
   const due = await repo.due(new Date().toISOString());
   const hosted = await isHostedServerAuthMode();
-  // One maximum-size grid (20 terms × 25 points) can always start.
-  const budget = { remaining: 500 };
+  // Each tick must accommodate at least one full office.
+  const budget = { remaining: MAX_LOCAL_SEARCHES };
   const deadline = Date.now() + 3 * 60_000;
   for (const office of due) {
     if (!budget.remaining || Date.now() >= deadline) break;
