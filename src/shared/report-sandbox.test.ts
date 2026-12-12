@@ -46,4 +46,35 @@ describe("report-sandbox", () => {
     ).toBe(true);
     expect(html.split(`nonce="${nonce}"`).length).toBe(2);
   });
+
+  it("allows only the vector renderer to connect to the map host and run its worker", async () => {
+    const response = reportDocumentResponse(
+      "<script>window.injected=true</script>",
+      { cacheControl: "no-store", openMap: true },
+    );
+    const csp = response.headers.get("Content-Security-Policy") ?? "";
+    expect(csp).toContain(
+      "connect-src 'self' https://tiles.openfreemap.org; worker-src blob:;",
+    );
+    expect(csp.match(/script-src [^;]+/g)).toEqual([
+      expect.stringMatching(/^script-src 'nonce-[^']+'$/),
+    ]);
+    expect(csp).not.toContain("allow-same-origin");
+    expect(response.headers.get("Referrer-Policy")).toBe("no-referrer");
+    expect(await response.text()).toContain(REPORT_WIDGETS_SRC);
+    expect(reportCsp()).not.toContain("openfreemap");
+  });
+  it("prints only the static grid without starting external connections", async () => {
+    const response = reportDocumentResponse("<svg></svg>", {
+      cacheControl: "no-store",
+      openMap: true,
+      print: true,
+    });
+    expect(response.headers.get("Content-Security-Policy")).toBe(
+      reportCsp({ print: true }),
+    );
+    const html = await response.text();
+    expect(html).toContain("<svg></svg>");
+    expect(html).not.toContain(REPORT_WIDGETS_SRC);
+  });
 });

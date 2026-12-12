@@ -14,12 +14,14 @@ import {
  */
 export function FormDialog({
   title,
+  closeLabel,
   onClose,
   actions,
   wide = false,
   children,
 }: {
   title: string;
+  closeLabel?: string;
   onClose: () => void;
   actions: ReactNode;
   /** Room for side-by-side content, such as a list next to a map. */
@@ -33,7 +35,10 @@ export function FormDialog({
         if (!open) onClose();
       }}
     >
-      <DialogContent className={wide ? "sm:max-w-3xl" : "sm:max-w-md"}>
+      <DialogContent
+        closeLabel={closeLabel}
+        className={wide ? "sm:max-w-3xl" : "sm:max-w-md"}
+      >
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
         </DialogHeader>

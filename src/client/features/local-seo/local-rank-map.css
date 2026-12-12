@@ -42,3 +42,64 @@
   box-shadow: 0 1px 4px rgb(0 0 0 / 0.4);
   cursor: grab;
 }
+.local-rank-marker span {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  font: 700 13px/1 system-ui;
+  font-variant-numeric: tabular-nums;
+  color: white;
+  border: 2px solid white;
+  border-radius: 50%;
+  box-shadow: 0 2px 6px #0005;
+}
+.local-rank-marker.selected span,
+.local-rank-marker:focus-visible span {
+  box-shadow:
+    0 0 0 3px #2563eb,
+    0 2px 8px #0005;
+}
+.local-map-state,
+.local-map-actions {
+  position: absolute;
+  z-index: 1000;
+  right: 10px;
+  top: 10px;
+  background: white;
+  color: #1e293b;
+  font: 600 12px/1.5 system-ui;
+  padding: 6px 10px;
+  border-radius: 6px;
+  box-shadow: 0 1px 5px #0003;
+}
+.local-map-state {
+  top: auto;
+  bottom: 22px;
+  max-width: 90%;
+  z-index: 1001;
+}
+.local-map-state button {
+  text-decoration: underline;
+}
+.local-map-actions button,
+.local-map-state button {
+  cursor: pointer;
+}
+.local-map-failed {
+  background: #e2e8f0;
+}
+.local-map-failed .leaflet-tile-pane {
+  visibility: hidden;
+}
+.leaflet-container .leaflet-control-attribution {
+  color: #17202a;
+  background: #fffffff5;
+  font: 10px/1.4 system-ui;
+}
+.leaflet-container .leaflet-control-attribution a {
+  color: #1e40af;
+}
+.leaflet-gl-layer {
+  pointer-events: none;
+}

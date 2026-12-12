@@ -12,6 +12,8 @@ import * as sqliteGsc from "./gsc.schema";
 import * as sqliteTelemetry from "./telemetry.schema";
 import * as sqliteAiVisibility from "./ai-visibility.schema";
 import * as sqliteLocalSeo from "./local-seo.schema";
+import * as sqliteLocalSchedule from "./local-schedule.schema";
+import * as sqliteLocalProfile from "./local-profile.schema";
 import * as sqliteStripeProjects from "./stripe-projects.schema";
 import * as sqliteEmbeds from "./embeds.schema";
 import * as sqliteEveryAppTransfer from "./every-app-transfer.schema";
@@ -28,6 +30,8 @@ import * as pgGsc from "./pg/gsc.schema";
 import * as pgTelemetry from "./pg/telemetry.schema";
 import * as pgAiVisibility from "./pg/ai-visibility.schema";
 import * as pgLocalSeo from "./pg/local-seo.schema";
+import * as pgLocalSchedule from "./pg/local-schedule.schema";
+import * as pgLocalProfile from "./pg/local-profile.schema";
 import * as pgStripeProjects from "./pg/stripe-projects.schema";
 import * as pgEmbeds from "./pg/embeds.schema";
 import * as pgEveryAppTransfer from "./pg/every-app-transfer.schema";
@@ -55,6 +59,8 @@ type AppSchema = typeof sqliteApp &
   typeof sqliteTelemetry &
   typeof sqliteAiVisibility &
   typeof sqliteLocalSeo &
+  typeof sqliteLocalSchedule &
+  typeof sqliteLocalProfile &
   typeof sqliteStripeProjects &
   typeof sqliteEmbeds &
   typeof sqliteEveryAppTransfer;
@@ -75,6 +81,8 @@ const runtimeSchema =
         ...pgTelemetry,
         ...pgAiVisibility,
         ...pgLocalSeo,
+        ...pgLocalSchedule,
+        ...pgLocalProfile,
         ...pgStripeProjects,
         ...pgEmbeds,
         ...pgEveryAppTransfer,
@@ -93,6 +101,8 @@ const runtimeSchema =
         ...sqliteTelemetry,
         ...sqliteAiVisibility,
         ...sqliteLocalSeo,
+        ...sqliteLocalSchedule,
+        ...sqliteLocalProfile,
         ...sqliteStripeProjects,
         ...sqliteEmbeds,
         ...sqliteEveryAppTransfer,
@@ -155,6 +165,14 @@ export const {
   aiFollowups,
   aiFollowupSources,
   aiFollowupOperations,
+  localRankConfigs,
+  localRankRivals,
+  localRankSchedules,
+  localRankOccurrences,
+  localProfileSnapshots,
+  localProfileCategories,
+  localProfileHours,
+  localActivities,
   localRankTrackers,
   localRankChecks,
   localRankKeywords,

@@ -1,27 +1,90 @@
+import { rankFill } from "@/shared/rank-map-presentation";
+import { useEffect } from "react";
 import {
-  CircleMarker,
-  MapContainer,
-  Tooltip,
-  useMap,
-  useMapEvents,
-} from "react-leaflet";
-import type { LatLngBoundsExpression } from "leaflet";
-import { LocalPointStatus } from "@/shared/local-seo";
-import { GoogleMapsTiles } from "./GoogleMapsTiles";
+  divIcon,
+  type LatLngBoundsExpression,
+  type Map as LeafletMap,
+} from "leaflet";
+import { MapContainer, Marker, useMap } from "react-leaflet";
+import {
+  LocalPointStatus,
+  localPointLabel,
+  LOCAL_RANK_DEPTH,
+} from "@/shared/local-seo";
+import { LocalBasemap } from "./LocalBasemap";
 import type { LocalGridDisplayPoint } from "./LocalRankGrid";
 
-// Room around the pin centers. The bottom clears the Google Maps logo (31px)
-// plus a pin's 20px radius, so a narrow map's corner pins aren't covered.
 const GRID_PADDING = {
-  paddingTopLeft: [38, 28] as [number, number],
-  paddingBottomRight: [38, 52] as [number, number],
+  paddingTopLeft: [40, 94] as [number, number],
+  paddingBottomRight: [40, 52] as [number, number],
+  maxZoom: 18,
 };
 
-/** Keeps the whole grid in view when the map's container changes size. */
-function FitGridOnResize({ bounds }: { bounds: LatLngBoundsExpression }) {
+const groups = new Map<string, Set<LeafletMap>>();
+const synchronizing = new WeakSet<LeafletMap>();
+
+function GridControls({
+  bounds,
+  syncGroup,
+}: {
+  bounds: LatLngBoundsExpression;
+  syncGroup?: string;
+}) {
   const map = useMap();
-  useMapEvents({ resize: () => map.fitBounds(bounds, GRID_PADDING) });
-  return null;
+  useEffect(() => {
+    // Leaflet focuses the entire map on mousedown. In a scrolling panel that
+    // moves the clicked marker before mouseup, so the click is lost.
+    const pane = map.getPane("markerPane");
+    const keepMarkerFocus = (event: MouseEvent) => event.stopPropagation();
+    pane?.addEventListener("mousedown", keepMarkerFocus);
+    return () => pane?.removeEventListener("mousedown", keepMarkerFocus);
+  }, [map]);
+  const fit = () => map.fitBounds(bounds, { ...GRID_PADDING, animate: false });
+  useEffect(() => {
+    map.on("resize", fit);
+    return () => {
+      map.off("resize", fit);
+    };
+  });
+  useEffect(() => {
+    if (!syncGroup) return;
+    const peers = groups.get(syncGroup) ?? new Set<LeafletMap>();
+    groups.set(syncGroup, peers);
+    peers.add(map);
+    const sync = () => {
+      if (synchronizing.has(map)) return;
+      for (const other of peers) {
+        if (other === map) continue;
+        if (
+          other.getZoom() !== map.getZoom() ||
+          !other.getCenter().equals(map.getCenter(), 1e-6)
+        ) {
+          synchronizing.add(other);
+          try {
+            other.setView(map.getCenter(), map.getZoom(), { animate: false });
+          } finally {
+            synchronizing.delete(other);
+          }
+        }
+      }
+    };
+    map.on("moveend", sync);
+    return () => {
+      map.off("moveend", sync);
+      peers.delete(map);
+      if (!peers.size) groups.delete(syncGroup);
+    };
+  }, [map, syncGroup]);
+  return (
+    <div
+      className="local-map-actions"
+      onClick={(event) => event.stopPropagation()}
+    >
+      <button type="button" onClick={fit}>
+        Recentrar
+      </button>
+    </div>
+  );
 }
 
 export default function LocalRankMap({
@@ -30,76 +93,74 @@ export default function LocalRankMap({
   selectedPointId,
   onSelect,
   preview,
+  syncGroup,
 }: {
   projectId: string;
   points: LocalGridDisplayPoint[];
   selectedPointId?: string;
   onSelect: (id: string) => void;
   preview: boolean;
+  syncGroup?: string;
 }) {
   const bounds: LatLngBoundsExpression = points.map((point) => [
     point.latitude,
     point.longitude,
   ]);
   return (
-    // The view is fixed to the grid: no panning or zooming.
     <MapContainer
       bounds={bounds}
       boundsOptions={GRID_PADDING}
-      // Whole zoom steps double the grid's size, so the next step often
-      // doesn't fit and the pins overlap. Any zoom lets the grid fill the map.
       zoomSnap={0}
-      dragging={false}
-      zoomControl={false}
+      maxZoom={19}
+      minZoom={1}
       scrollWheelZoom={false}
-      doubleClickZoom={false}
-      touchZoom={false}
-      boxZoom={false}
-      keyboard={false}
       attributionControl={false}
-      className="z-0 h-full w-full"
-      aria-label="Local search ranking grid on a Google Maps basemap"
+      className="z-0 h-full w-full local-rank-map"
+      aria-label="Posiciones en Google Maps por ubicación"
     >
-      <FitGridOnResize bounds={bounds} />
-      <GoogleMapsTiles projectId={projectId} />
+      <GridControls bounds={bounds} syncGroup={syncGroup} />
+      <LocalBasemap projectId={projectId} />
       {points.map((point) => {
-        const color =
-          point.status !== LocalPointStatus.Completed || point.rank == null
-            ? "#64748b"
-            : point.rank <= 3
-              ? "#16a34a"
-              : point.rank <= 10
-                ? "#d97706"
-                : "#dc2626";
+        const color = rankFill(
+          point.status === LocalPointStatus.Completed ? point.rank : null,
+        );
         const label = preview
           ? "·"
           : point.status === LocalPointStatus.Pending
             ? "…"
             : point.status === LocalPointStatus.Failed
               ? "!"
-              : (point.rank ?? "–");
+              : (point.rank ??
+                ((point.resultsCount ?? 0) < LOCAL_RANK_DEPTH ? "?" : "–"));
+        const title = `Punto ${point.row + 1}, ${point.col + 1} · ${preview ? "Vista previa" : localPointLabel(point)}`;
         return (
-          <CircleMarker
+          <Marker
             key={point.id}
-            center={[point.latitude, point.longitude]}
-            radius={19}
-            pathOptions={{
-              fillColor: color,
-              fillOpacity: 1,
-              color: selectedPointId === point.id ? "#0f172a" : "#ffffff",
-              weight: selectedPointId === point.id ? 4 : 2,
+            position={[point.latitude, point.longitude]}
+            interactive={!preview}
+            keyboard={!preview}
+            title={title}
+            zIndexOffset={selectedPointId === point.id ? 1000 : 0}
+            icon={divIcon({
+              className:
+                "local-rank-marker" +
+                (selectedPointId === point.id ? " selected" : ""),
+              iconSize: [32, 32],
+              html: `<span style="background:${color}">${label}</span>`,
+            })}
+            eventHandlers={{
+              click: () => onSelect(point.id),
+              keydown: ({ originalEvent }) => {
+                if (
+                  originalEvent.key === "Enter" ||
+                  originalEvent.key === " "
+                ) {
+                  originalEvent.preventDefault();
+                  onSelect(point.id);
+                }
+              },
             }}
-            eventHandlers={{ click: () => onSelect(point.id) }}
-          >
-            <Tooltip
-              permanent
-              direction="center"
-              className="local-rank-label"
-              opacity={1}
-            >
-              {label}
-            </Tooltip>
-          </CircleMarker>
+          />
         );
       })}
     </MapContainer>

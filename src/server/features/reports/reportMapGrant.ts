@@ -1,3 +1,4 @@
+import { useGoogleBasemap } from "@/shared/open-map-origin";
 import { Parser } from "htmlparser2";
 import { z } from "zod";
 import { getOptionalEnvValue } from "@/server/lib/runtime-env";
@@ -12,8 +13,7 @@ import {
 
 // Signed grants for the rank-grid widget's map (see src/shared/report-map.ts).
 // The grant is signed with the Maps key itself, so there is no extra secret to
-// configure, and a deployment without Google Maps issues no grants: its
-// reports keep the static grid drawing.
+// configure, and a deployment using OpenFreeMap needs no signed proxy grants.
 
 // Long enough for a tab left open over a day, short enough that a grant
 // copied out of a report stops working.
@@ -212,6 +212,16 @@ export async function createReportMapGrants(html: string) {
       async (payload) => `${payload}~${await sign(payload, apiKey)}`,
     ),
   );
+}
+
+// Only the opt-in Google backend needs grants. The default renderer uses
+// the rank grid itself for its bounds, without granting proxy access.
+export async function reportMapOptions(html: string) {
+  if (useGoogleBasemap) {
+    const mapGrants = await createReportMapGrants(html);
+    return { mapGrants };
+  }
+  return { openMap: gridsInReport(html).length > 0 };
 }
 
 /** What a grant covers, or null when it is forged or expired. */

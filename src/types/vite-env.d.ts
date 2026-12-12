@@ -10,6 +10,7 @@ interface ViteTypeOptions {
 }
 
 interface ImportMetaEnv {
+  readonly VITE_LOCAL_MAP_PROVIDER?: "google" | "openfreemap";
   readonly VITE_SHOW_DEVTOOLS?: string;
   readonly BYPASS_EMAIL_VERIFICATION?: string;
   // more env variables...

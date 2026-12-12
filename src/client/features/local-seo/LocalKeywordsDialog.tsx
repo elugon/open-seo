@@ -26,6 +26,7 @@ export function LocalKeywordsDialog({
 }) {
   const queryClient = useQueryClient();
   const save = useMutation({
+    meta: { errorToast: false },
     mutationFn: (terms: string[]) =>
       updateLocalKeywords({ data: { projectId, trackerId, keywords: terms } }),
     onSuccess: async () => {
@@ -45,15 +46,16 @@ export function LocalKeywordsDialog({
   });
   return (
     <FormDialog
-      title="Manage keywords"
+      closeLabel="Cerrar"
+      title="Gestionar palabras clave"
       onClose={onClose}
       actions={
         <>
           <Button variant="outline" disabled={save.isPending} onClick={onClose}>
-            Cancel
+            Cancelar
           </Button>
           <Button type="submit" form="local-keywords" pending={save.isPending}>
-            Save keywords
+            Guardar palabras clave
           </Button>
         </>
       }
@@ -63,23 +65,21 @@ export function LocalKeywordsDialog({
           <form.Field name="keywords">
             {(field) => (
               <KeywordFields
-                label="Keywords to track"
-                placeholder="e.g. pizza delivery"
+                language="es"
+                label="Palabras clave"
+                placeholder="Ej. asesor fiscal"
                 max={MAX_LOCAL_KEYWORDS}
                 maxLength={MAX_LOCAL_KEYWORD_LENGTH}
                 value={field.state.value}
                 onChange={field.handleChange}
-                description="Each check searches every keyword at every point. Results for removed keywords are kept."
+                description="Se busca cada término desde todos los puntos. Si quitas un término, se conserva su histórico."
               />
             )}
           </form.Field>
         </form.Form>
       </form.AppForm>
       {save.isError && (
-        <QueryError
-          error={save.error}
-          fallback="Could not save these keywords."
-        />
+        <QueryError fallback="No se pudieron guardar las palabras clave." />
       )}
     </FormDialog>
   );

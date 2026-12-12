@@ -49,9 +49,8 @@ pnpm dev:agents
 
 When using a git worktree, [portless](https://github.com/vercel-labs/portless) prefixes the branch name, for example `http://feature-name.open-seo.localhost:1355`.
 
-Local SEO maps need a Google Maps server key. Follow
-[Google Maps setup](./GOOGLE_MAPS_SETUP.md) to enable the Map Tiles API and set
-`GOOGLE_MAPS_API_KEY`.
+Local SEO maps use OpenFreeMap by default. See [Local SEO maps](./GOOGLE_MAPS_SETUP.md)
+to configure the optional Google Maps basemap.
 
 ## Report share images
 

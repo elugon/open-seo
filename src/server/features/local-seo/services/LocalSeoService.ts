@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
-import { z } from "zod";
-import { createDataforseoClient } from "@/server/lib/dataforseo";
+import type { z } from "zod";
+
 import { dataforseoPricing } from "@/server/lib/dataforseo/pricing";
 import {
   getOrCreateOrganizationCustomer,
@@ -20,7 +20,6 @@ import {
   LocalScanStatus,
 } from "@/shared/local-seo";
 import {
-  localBusinessSchema,
   type createLocalTrackerSchema,
   type startLocalCheckSchema,
   type updateLocalAreaSchema,
@@ -29,10 +28,18 @@ import {
 import {
   LocalSeoRepository as repo,
   type LocalCheckRow,
+  type HistoryCursor,
   type LocalTrackerRow,
 } from "../repositories/LocalSeoRepository";
-import { finalizeLocalCheck, localPointSearch } from "./localSeoCollection";
-import { RankTrackingRepository } from "@/server/features/rank-tracking/repositories/RankTrackingRepository";
+import { localProfileRequest } from "./localProfileCollection";
+import { listTrackers, setOffice, setRival } from "./localOffices";
+import { summarizeLocalRanks } from "@/shared/local-comparisons";
+import {
+  finalizeLocalCheck,
+  localPointSearch,
+  measurementConfig,
+} from "./localSeoCollection";
+
 import {
   isWorkflowActive,
   readWorkflowStatus,
@@ -41,87 +48,7 @@ import {
   terminateStuckWorkflow,
 } from "@/server/lib/startWorkflow";
 
-// A Google Maps result. Ads and results without coordinates fail the parse
-// and are left out.
-const mapsListingSchema = z.object({
-  type: z.literal("maps_search"),
-  title: z.string(),
-  cid: z.string().nullish(),
-  place_id: z.string().nullish(),
-  address: z.string().nullish(),
-  latitude: z.number(),
-  longitude: z.number(),
-  category: z.string().nullish(),
-  rating: z
-    .object({
-      value: z.number().nullish(),
-      votes_count: z.number().nullish(),
-    })
-    .nullish(),
-});
-
-const LISTING_RESULTS = 20;
-const STARTER_KEYWORDS = 5;
-
-/** Up to five starter keywords: the project's top rank-tracking keywords,
- *  then the listing's primary Google category in any slots left. Additional
- *  categories are left out: owners list loosely related ones ("band",
- *  "art studio"). */
-function starterKeywords(
-  tracked: string[],
-  category: string | null | undefined,
-) {
-  const keyword = category?.trim().toLowerCase();
-  const fromCategory = keyword ? [keyword, `${keyword} near me`] : [];
-  return [...new Set([...tracked, ...fromCategory])].slice(0, STARTER_KEYWORDS);
-}
-
-/** The Google Maps listings matching a business name in a city, so the user
- *  can pick their branch of a chain. */
-async function lookupBusiness(
-  projectId: string,
-  query: string,
-  locationName: string,
-  languageCode: string,
-  customer: BillingCustomerContext,
-) {
-  const [items, trackedKeywords] = await Promise.all([
-    createDataforseoClient(customer).serp.local({
-      keyword: query,
-      locationName,
-      languageCode,
-      searchType: "maps",
-      device: "desktop",
-      depth: LISTING_RESULTS,
-    }),
-    RankTrackingRepository.getTopKeywordsForProject(
-      projectId,
-      STARTER_KEYWORDS,
-    ),
-  ]);
-  return items.flatMap((item) => {
-    const parsed = mapsListingSchema.safeParse(item);
-    if (!parsed.success) return [];
-    const row = parsed.data;
-    return [
-      {
-        business: localBusinessSchema.parse({
-          title: row.title,
-          cid: row.cid ?? null,
-          placeId: row.place_id ?? null,
-          address: row.address ?? null,
-          latitude: row.latitude,
-          longitude: row.longitude,
-        }),
-        category: row.category ?? null,
-        rating: row.rating?.value ?? null,
-        reviews: row.rating?.votes_count ?? null,
-        suggestedKeywords: starterKeywords(trackedKeywords, row.category),
-      },
-    ];
-  });
-}
-
+import { lookupBusiness } from "./lookupLocalBusiness";
 async function requireTracker(projectId: string, trackerId: string) {
   const tracker = await repo.getTracker(projectId, trackerId);
   if (!tracker)
@@ -175,11 +102,15 @@ async function createTracker(
 
 /** Matches the per-search credit holds the check's live searches reserve. */
 function checkCostCredits(tracker: LocalTrackerRow, keywords: number) {
-  const search = localPointSearch(tracker, "", tracker);
+  if (!keywords) return 0;
+  const search = localPointSearch(measurementConfig(tracker), "", tracker);
   return (
     keywords *
-    tracker.gridSize ** 2 *
-    creditsForProviderUsd(dataforseoPricing.serp.local(search))
+      tracker.gridSize ** 2 *
+      creditsForProviderUsd(dataforseoPricing.serp.local(search)) +
+    creditsForProviderUsd(
+      dataforseoPricing.business.myBusinessInfo(localProfileRequest(tracker)),
+    )
   );
 }
 
@@ -206,33 +137,34 @@ async function reconcileCheck(check: LocalCheckRow) {
   return (await repo.getCheck(check.projectId, check.id)) ?? check;
 }
 
-async function getTracker(projectId: string, trackerId: string) {
+const PAGE_SIZE = 24;
+async function getTracker(
+  projectId: string,
+  trackerId: string,
+  cursor?: HistoryCursor,
+) {
   const tracker = await requireTracker(projectId, trackerId);
-  const [keywords, checks] = await Promise.all([
-    repo.getKeywords(trackerId),
-    repo.listChecks(projectId, trackerId),
+  const [terms, page, rivals, offices] = await Promise.all([
+    repo.getKeywords(trackerId, true),
+    repo.listChecks(projectId, trackerId, PAGE_SIZE + 1, cursor),
+    repo.listRivals(trackerId),
+    repo.listOffices(projectId),
   ]);
+  const keywords = terms.filter((k) => !k.archivedAt);
+  const checks = page.slice(0, PAGE_SIZE);
+  const last = checks.at(-1);
   const reconciled = await Promise.all(checks.map(reconcileCheck));
   const checkIds = checks.map((check) => check.id);
-  const [scans, summaries] = await Promise.all([
+  const [scans, summaries, configs] = await Promise.all([
     repo.listScans(projectId, trackerId, checkIds),
     repo.getScanSummaries(projectId, trackerId, checkIds),
+    repo.configs(projectId, trackerId, checkIds),
   ]);
+  const byCheck = new Map(configs.map((config) => [config.checkId, config]));
   const summaryByScan = new Map(
-    summaries.map((row) => [
-      row.scanId,
-      {
-        total: row.total,
-        completed: row.completed,
-        found: row.found,
-        top3: row.top3,
-        top3Percent: row.completed
-          ? Math.round((row.top3 / row.completed) * 100)
-          : null,
-        averageRank: row.found
-          ? Number((row.rankTotal / row.found).toFixed(1))
-          : null,
-      },
+    summaries.map(({ scanId, ...counts }) => [
+      scanId,
+      summarizeLocalRanks(counts),
     ]),
   );
   const costCredits = checkCostCredits(tracker, keywords.length);
@@ -240,8 +172,16 @@ async function getTracker(projectId: string, trackerId: string) {
     tracker,
     keywords,
     checks: reconciled,
+    offices,
+    pinned: rivals.map((row) => row.identity),
+    archivedKeywords: terms.filter((k) => k.archivedAt),
+    nextCursor:
+      page.length > PAGE_SIZE && last
+        ? { createdAt: last.createdAt, id: last.id }
+        : null,
     scans: scans.map((scan) => ({
       ...scan,
+      config: byCheck.get(scan.checkId) ?? null,
       summary: summaryByScan.get(scan.id),
     })),
     estimate: {
@@ -266,6 +206,7 @@ async function runningCheck(projectId: string, trackerId: string) {
  *  to the tracker wait for the check to finish. */
 async function requireIdleTracker(projectId: string, trackerId: string) {
   const tracker = await requireTracker(projectId, trackerId);
+  if (tracker.archivedAt) throw new AppError("CONFLICT");
   if (await runningCheck(projectId, trackerId))
     throw new AppError(
       "VALIDATION_ERROR",
@@ -319,8 +260,10 @@ async function updateKeywords(
 async function startCheck(
   input: z.infer<typeof startLocalCheckSchema>,
   customer: BillingCustomerContext,
+  beforeCreate?: () => Promise<boolean>,
 ) {
   const tracker = await requireTracker(input.projectId, input.trackerId);
+  if (tracker.archivedAt) throw new AppError("CONFLICT");
   const keywords = await repo.getKeywords(tracker.id);
   if (!keywords.length)
     throw new AppError(
@@ -328,6 +271,8 @@ async function startCheck(
       "Add keywords before checking rankings.",
     );
   const existing = await repo.getCheck(input.projectId, input.requestId);
+  if (existing && existing.trackerId !== tracker.id)
+    throw new AppError("CONFLICT");
   if (existing) return existing;
   const active = await runningCheck(input.projectId, tracker.id);
   if (active) return active;
@@ -347,6 +292,7 @@ async function startCheck(
     )
       throw new AppError("INSUFFICIENT_CREDITS");
   }
+  if (beforeCreate && !(await beforeCreate())) throw new AppError("CONFLICT");
   const check: LocalCheckRow = {
     id: input.requestId,
     projectId: input.projectId,
@@ -365,6 +311,7 @@ async function startCheck(
   try {
     await repo.createCheck(
       check,
+      { checkId: check.id, ...measurementConfig(tracker) },
       scans,
       scans.flatMap((scan) =>
         buildLocalGrid(tracker, tracker.gridSize, tracker.spacingKm).map(
@@ -385,7 +332,10 @@ async function startCheck(
   try {
     await startWorkflow(
       env.LOCAL_RANK_WORKFLOW,
-      { id: check.id, params: { checkId: check.id, customer } },
+      {
+        id: check.id,
+        params: { checkId: check.id, customer, captureProfile: true },
+      },
       "local rank check",
     );
   } catch (error) {
@@ -395,30 +345,32 @@ async function startCheck(
   return check;
 }
 
-async function getScan(projectId: string, scanId: string) {
-  const scan = await repo.getScan(projectId, scanId);
-  if (!scan)
-    throw new AppError(
-      "VALIDATION_ERROR",
-      "Local SEO scan not found in this project.",
-    );
-  const check = await repo.getCheck(projectId, scan.checkId);
-  if (check) await reconcileCheck(check);
-  // Every point's businesses come with the scan (at most 25 × 20 rows), so
-  // switching points never waits on a request.
-  const [points, results] = await Promise.all([
-    repo.getPoints(scan.id),
-    repo.getScanResults(projectId, scan.id),
-  ]);
-  return {
-    scan: (await repo.getScan(projectId, scanId)) ?? scan,
-    points,
-    results,
-  };
+async function getScan(projectId: string, scanId: string, trackerId?: string) {
+  const check = await repo.getScanCheck(projectId, scanId, trackerId);
+  if (check) {
+    await reconcileCheck(check);
+    // The configuration is immutable for this check, unlike the live grid.
+    const [snapshot, [config]] = await Promise.all([
+      repo.getScanSnapshot(projectId, scanId, check.id),
+      repo.configs(projectId, check.trackerId, [check.id]),
+    ]);
+    if (snapshot)
+      return {
+        ...snapshot,
+        createdAt: snapshot.scan.createdAt,
+        config: config ?? null,
+      };
+  }
+  throw new AppError(
+    "VALIDATION_ERROR",
+    "Local SEO scan not found in this project.",
+  );
 }
 
 export const LocalSeoService = {
-  listTrackers: repo.listTrackers,
+  listTrackers,
+  setOffice,
+  setRival,
   lookupBusiness,
   createTracker,
   getTracker,

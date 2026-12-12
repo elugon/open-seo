@@ -1,6 +1,6 @@
 import { CircleMarker, MapContainer, Tooltip } from "react-leaflet";
 import type { LatLngBoundsExpression } from "leaflet";
-import { GoogleMapsTiles } from "./GoogleMapsTiles";
+import { LocalBasemap } from "./LocalBasemap";
 import type { Listing } from "./LocalListingChoices";
 
 /** The listings a lookup found as numbered pins; a click picks one. */
@@ -26,9 +26,9 @@ export default function LocalListingMap({
       scrollWheelZoom={false}
       attributionControl={false}
       className="z-0 h-full w-full"
-      aria-label="Matching listings on a Google Maps basemap"
+      aria-label="Resultados por ubicación"
     >
-      <GoogleMapsTiles projectId={projectId} />
+      <LocalBasemap projectId={projectId} />
       {listings.map(({ business }, index) => (
         <CircleMarker
           key={business.cid ?? business.placeId ?? index}

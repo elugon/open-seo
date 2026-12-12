@@ -409,7 +409,7 @@ export async function postSerpReadTasks(
   return { data: taskIds, billing };
 }
 
-export async function fetchLocalSerp(input: {
+type LocalSerpInput = {
   keyword: string;
   locationCoordinate?: string;
   /** A DataForSEO location name, for a search across a whole city. */
@@ -419,24 +419,33 @@ export async function fetchLocalSerp(input: {
   device: "desktop" | "mobile";
   depth: number;
   searchPlaces?: boolean;
-}): Promise<DataforseoApiResponse<Record<string, unknown>[]>> {
+};
+
+export async function fetchLocalSerp(
+  input: LocalSerpInput,
+  options?: { maxServerErrorRetries: number },
+): Promise<DataforseoApiResponse<Record<string, unknown>[]>> {
   const os = input.device === "desktop" ? "windows" : "android";
 
   if (input.searchType === "maps") {
     const response = await dataforseoPost<
       DataforseoItemsTask<Record<string, unknown>>
-    >("/v3/serp/google/maps/live/advanced", [
-      {
-        keyword: input.keyword,
-        location_coordinate: input.locationCoordinate,
-        location_name: input.locationName,
-        language_code: input.languageCode,
-        device: input.device,
-        os,
-        depth: input.depth,
-        search_places: input.searchPlaces,
-      },
-    ]);
+    >(
+      "/v3/serp/google/maps/live/advanced",
+      [
+        {
+          keyword: input.keyword,
+          location_coordinate: input.locationCoordinate,
+          location_name: input.locationName,
+          language_code: input.languageCode,
+          device: input.device,
+          os,
+          depth: input.depth,
+          search_places: input.searchPlaces,
+        },
+      ],
+      options,
+    );
     // 40501 = billed empty SERP; DataForSEO returns it for some coordinate-only
     // Maps and Local Finder queries (both paths below opt in).
     const task = assertOk(response, { treatNoResultsAsEmpty: true });

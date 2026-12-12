@@ -234,7 +234,7 @@ export async function authorizeOAuth(
     await page.goto(`/api/auth/oauth2/authorize?${authorizeQuery.toString()}`);
     await expect(page).toHaveURL(/\/oauth-consent\?/);
     const authorize = page.getByRole("button", {
-      name: "Authorize",
+      name: "Allow",
       exact: true,
     });
     await expect(authorize).toBeVisible();

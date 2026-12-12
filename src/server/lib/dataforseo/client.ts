@@ -252,7 +252,11 @@ export function createDataforseoClient(customer: BillingCustomerContext) {
       localBatch: (inputs: Parameters<typeof fetchLocalSerp>[0][]) =>
         meterDataforseoCalls(
           customer,
-          inputs.map((input) => () => fetchLocalSerp(input)),
+          // A 5xx can arrive after the grid point has already been billed.
+          inputs.map(
+            (input) => () =>
+              fetchLocalSerp(input, { maxServerErrorRetries: 0 }),
+          ),
           inputs.map((input) =>
             creditsForProviderUsd(dataforseoPricing.serp.local(input)),
           ),

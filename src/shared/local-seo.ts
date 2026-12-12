@@ -49,12 +49,12 @@ export function localGridZoom(spacingKm: number, latitude: number) {
   );
 }
 
-/** The grid as a customer reads it, e.g. "9 points across 4 km". */
+/** The grid as a customer reads it, e.g. "9 puntos en 4 km". */
 export function localAreaLabel(
   grid: { gridSize: number; spacingKm: number },
   unit: DistanceUnit,
 ) {
-  return `${grid.gridSize * grid.gridSize} points across ${formatDistance((grid.gridSize - 1) * grid.spacingKm, unit)}`;
+  return `${grid.gridSize * grid.gridSize} puntos en ${formatDistance((grid.gridSize - 1) * grid.spacingKm, unit).replace(".", ",")}`;
 }
 
 const KM_PER_LATITUDE_DEGREE = 110.574;
@@ -112,10 +112,10 @@ type RankedPoint = {
 };
 
 export function localPointLabel(point: RankedPoint) {
-  if (point.status === LocalPointStatus.Pending) return "Pending";
-  if (point.status === LocalPointStatus.Failed) return "Search failed";
+  if (point.status === LocalPointStatus.Pending) return "Pendiente";
+  if (point.status === LocalPointStatus.Failed) return "Error de búsqueda";
   if (point.rank != null) return `#${point.rank}`;
   return (point.resultsCount ?? 0) >= LOCAL_RANK_DEPTH
-    ? "Not in returned top 20"
-    : `Not found · ${point.resultsCount ?? 0} listings returned`;
+    ? "Fuera de los primeros 20"
+    : `Sin aparición · ${point.resultsCount ?? 0} resultados`;
 }

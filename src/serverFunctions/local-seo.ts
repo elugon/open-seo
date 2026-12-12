@@ -1,9 +1,13 @@
+import { canAdminLocalSchedule } from "@/server/features/local-seo/services/localPermissions";
 import { createServerFn } from "@tanstack/react-start";
 import { LocalSeoService } from "@/server/features/local-seo/services/LocalSeoService";
 import { requireProjectContext, requireProjectReadContext } from "./middleware";
 import {
   createLocalTrackerSchema,
   localLookupSchema,
+  localOfficeSchema,
+  localRivalSchema,
+  localHistorySchema,
   localProjectSchema,
   localScanIdSchema,
   localTrackerIdSchema,
@@ -15,7 +19,25 @@ import {
 export const listLocalTrackers = createServerFn({ method: "POST" })
   .middleware(requireProjectReadContext)
   .validator(localProjectSchema)
-  .handler(({ context }) => LocalSeoService.listTrackers(context.projectId));
+  .handler(async ({ context }) =>
+    (await LocalSeoService.listTrackers(context.projectId)).map((t) => ({
+      ...t,
+      canEdit: context.projectAccessRole !== "viewer",
+    })),
+  );
+
+export const setLocalOffice = createServerFn({ method: "POST" })
+  .middleware(requireProjectContext)
+  .validator(localOfficeSchema)
+  .handler(({ data, context }) =>
+    LocalSeoService.setOffice({ ...data, projectId: context.projectId }),
+  );
+export const setLocalRival = createServerFn({ method: "POST" })
+  .middleware(requireProjectContext)
+  .validator(localRivalSchema)
+  .handler(({ data, context }) =>
+    LocalSeoService.setRival({ ...data, projectId: context.projectId }),
+  );
 export const lookupLocalBusiness = createServerFn({ method: "POST" })
   .middleware(requireProjectContext)
   .validator(localLookupSchema)
@@ -39,10 +61,21 @@ export const createLocalTracker = createServerFn({ method: "POST" })
   );
 export const getLocalTracker = createServerFn({ method: "POST" })
   .middleware(requireProjectReadContext)
-  .validator(localTrackerIdSchema)
-  .handler(({ data, context }) =>
-    LocalSeoService.getTracker(context.projectId, data.trackerId),
-  );
+  .validator(localHistorySchema)
+  .handler(async ({ data, context }) => {
+    const detail = await LocalSeoService.getTracker(
+      context.projectId,
+      data.trackerId,
+      data.cursor,
+    );
+    const canEdit = context.projectAccessRole !== "viewer";
+    return {
+      ...detail,
+      canEdit,
+      canAdmin: canAdminLocalSchedule(context),
+      estimate: canEdit ? detail.estimate : null,
+    };
+  });
 export const updateLocalKeywords = createServerFn({ method: "POST" })
   .middleware(requireProjectContext)
   .validator(updateLocalKeywordsSchema)
@@ -77,5 +110,5 @@ export const getLocalScan = createServerFn({ method: "POST" })
   .middleware(requireProjectReadContext)
   .validator(localScanIdSchema)
   .handler(({ data, context }) =>
-    LocalSeoService.getScan(context.projectId, data.scanId),
+    LocalSeoService.getScan(context.projectId, data.scanId, data.trackerId),
   );

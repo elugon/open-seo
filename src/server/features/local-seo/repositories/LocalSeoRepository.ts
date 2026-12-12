@@ -1,8 +1,10 @@
-import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, lt, or, sql } from "drizzle-orm";
 import { db } from "@/db";
+import { getScanCheck, getScanSnapshot } from "./localScanQueries";
 import { getKeywords, saveKeywords } from "./localKeywordQueries";
 import { runBatch } from "@/db/runBatch";
 import {
+  localRankConfigs,
   localRankBusinesses,
   localRankChecks,
   localRankKeywords,
@@ -19,14 +21,20 @@ export type LocalCheckRow = typeof localRankChecks.$inferSelect;
 export type LocalPointRow = typeof localRankPoints.$inferSelect;
 type BusinessRow = typeof localRankBusinesses.$inferInsert;
 
-async function listTrackers(projectId: string) {
-  return db
-    .select()
-    .from(localRankTrackers)
-    .where(eq(localRankTrackers.projectId, projectId))
-    .orderBy(desc(localRankTrackers.createdAt));
-}
+export type LocalConfig = typeof localRankConfigs.$inferSelect;
+export type HistoryCursor = Pick<LocalCheckRow, "createdAt" | "id">;
 
+import {
+  listOffices,
+  listTrackers,
+  getScanSummaries,
+  recentOfficeSummaries,
+  configs,
+  updateOffice,
+  listRivals,
+  findRival,
+  setRival,
+} from "./localOfficeQueries";
 async function getTracker(projectId: string, trackerId: string) {
   return (
     (
@@ -85,7 +93,12 @@ async function deleteTracker(projectId: string, trackerId: string) {
     );
 }
 
-async function listChecks(projectId: string, trackerId: string) {
+async function listChecks(
+  projectId: string,
+  trackerId: string,
+  limit: number,
+  cursor?: HistoryCursor,
+) {
   return db
     .select()
     .from(localRankChecks)
@@ -93,10 +106,18 @@ async function listChecks(projectId: string, trackerId: string) {
       and(
         eq(localRankChecks.projectId, projectId),
         eq(localRankChecks.trackerId, trackerId),
+        cursor &&
+          or(
+            lt(localRankChecks.createdAt, cursor.createdAt),
+            and(
+              eq(localRankChecks.createdAt, cursor.createdAt),
+              lt(localRankChecks.id, cursor.id),
+            ),
+          ),
       ),
     )
     .orderBy(desc(localRankChecks.createdAt), desc(localRankChecks.id))
-    .limit(14);
+    .limit(limit);
 }
 
 async function getCheck(projectId: string, checkId: string) {
@@ -148,61 +169,6 @@ async function listScans(
     .orderBy(desc(localRankScans.createdAt), desc(localRankScans.id));
 }
 
-async function getScanSummaries(
-  projectId: string,
-  trackerId: string,
-  checkIds: string[],
-) {
-  if (!checkIds.length) return [];
-  return db
-    .select({
-      scanId: localRankScans.id,
-      total: sql<number>`count(${localRankPoints.id})`.mapWith(Number),
-      completed:
-        sql<number>`sum(case when ${localRankPoints.status} = 'completed' then 1 else 0 end)`.mapWith(
-          Number,
-        ),
-      found:
-        sql<number>`sum(case when ${localRankPoints.status} = 'completed' and ${localRankPoints.rank} is not null then 1 else 0 end)`.mapWith(
-          Number,
-        ),
-      top3: sql<number>`sum(case when ${localRankPoints.status} = 'completed' and ${localRankPoints.rank} <= 3 then 1 else 0 end)`.mapWith(
-        Number,
-      ),
-      rankTotal:
-        sql<number>`sum(case when ${localRankPoints.status} = 'completed' then coalesce(${localRankPoints.rank}, 0) else 0 end)`.mapWith(
-          Number,
-        ),
-    })
-    .from(localRankScans)
-    .leftJoin(localRankPoints, eq(localRankPoints.scanId, localRankScans.id))
-    .where(
-      and(
-        eq(localRankScans.projectId, projectId),
-        eq(localRankScans.trackerId, trackerId),
-        inArray(localRankScans.checkId, checkIds),
-      ),
-    )
-    .groupBy(localRankScans.id);
-}
-
-async function getScan(projectId: string, scanId: string) {
-  return (
-    (
-      await db
-        .select()
-        .from(localRankScans)
-        .where(
-          and(
-            eq(localRankScans.projectId, projectId),
-            eq(localRankScans.id, scanId),
-          ),
-        )
-        .limit(1)
-    )[0] ?? null
-  );
-}
-
 async function getActiveCheck(projectId: string, trackerId: string) {
   return (
     (
@@ -226,11 +192,13 @@ async function getActiveCheck(projectId: string, trackerId: string) {
 
 async function createCheck(
   check: typeof localRankChecks.$inferInsert,
+  config: LocalConfig,
   scans: (typeof localRankScans.$inferInsert)[],
   points: (typeof localRankPoints.$inferInsert)[],
 ) {
   await runBatch((tx) => [
     tx.insert(localRankChecks).values(check),
+    tx.insert(localRankConfigs).values(config),
     ...scans.map((scan) => tx.insert(localRankScans).values(scan)),
     ...points.map((point) => tx.insert(localRankPoints).values(point)),
   ]);
@@ -293,7 +261,16 @@ async function savePoint(
 ) {
   await runBatch((tx) => [
     ...businesses.map((business) =>
-      tx.insert(localRankBusinesses).values(business).onConflictDoNothing(),
+      tx
+        .insert(localRankBusinesses)
+        .values(business)
+        .onConflictDoUpdate({
+          target: localRankBusinesses.id,
+          set: {
+            cid: sql`coalesce(${localRankBusinesses.cid}, excluded.cid)`,
+            placeId: sql`coalesce(${localRankBusinesses.placeId}, excluded.place_id)`,
+          },
+        }),
     ),
     ...rankings.map((result) =>
       tx
@@ -337,39 +314,14 @@ async function failPendingPoints(scanId: string, error: string) {
     );
 }
 
-async function getScanResults(projectId: string, scanId: string) {
-  return db
-    .select({
-      pointId: localRankResults.pointId,
-      id: localRankBusinesses.id,
-      title: localRankBusinesses.title,
-      cid: localRankBusinesses.cid,
-      placeId: localRankBusinesses.placeId,
-      address: localRankBusinesses.address,
-      rating: localRankBusinesses.rating,
-      reviews: localRankBusinesses.reviews,
-      rank: localRankResults.rank,
-    })
-    .from(localRankResults)
-    .innerJoin(
-      localRankPoints,
-      eq(localRankPoints.id, localRankResults.pointId),
-    )
-    .innerJoin(localRankScans, eq(localRankScans.id, localRankPoints.scanId))
-    .innerJoin(
-      localRankBusinesses,
-      eq(localRankBusinesses.id, localRankResults.businessId),
-    )
-    .where(
-      and(
-        eq(localRankScans.projectId, projectId),
-        eq(localRankScans.id, scanId),
-      ),
-    )
-    .orderBy(asc(localRankResults.rank));
-}
-
 export const LocalSeoRepository = {
+  configs,
+  listOffices,
+  recentOfficeSummaries,
+  updateOffice,
+  listRivals,
+  findRival,
+  setRival,
   listTrackers,
   getTracker,
   createTracker,
@@ -382,7 +334,8 @@ export const LocalSeoRepository = {
   getScansForCheck,
   getScanSummaries,
   listScans,
-  getScan,
+  getScanCheck,
+  getScanSnapshot,
   getActiveCheck,
   createCheck,
   updateCheck,
@@ -391,5 +344,4 @@ export const LocalSeoRepository = {
   savePoint,
   failPoint,
   failPendingPoints,
-  getScanResults,
 };

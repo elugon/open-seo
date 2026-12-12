@@ -7,9 +7,12 @@ import { DataTable, useDataTable } from "@/client/components/table/DataTable";
 import { SortableHeader } from "@/client/components/table/SortableHeader";
 import { RANK_TRACKING_HEADER_CLASS } from "@/client/features/rank-tracking/RankTrackingColumns";
 import { isLocalScanActive, LocalScanStatus } from "@/shared/local-seo";
-import type { getLocalTracker } from "@/serverFunctions/local-seo";
+import {
+  localDate,
+  localStatusLabel,
+  type LocalTrackerData as TrackerData,
+} from "./localDisplay";
 
-type TrackerData = Awaited<ReturnType<typeof getLocalTracker>>;
 type KeywordRow = TrackerData["keywords"][number] & {
   latest: TrackerData["scans"][number] | undefined;
 };
@@ -41,7 +44,7 @@ export function LocalKeywordsTable({
   selectedKeywordId?: string;
   selectedScanId?: string;
   onSelect: (keywordId: string, scanId?: string) => void;
-  onManage: () => void;
+  onManage?: () => void;
 }) {
   const { keywords, scans, checks } = data;
   const [sorting, setSorting] = useState<SortingState>([
@@ -61,11 +64,11 @@ export function LocalKeywordsTable({
       accessorKey: "keyword",
       header: ({ column }) =>
         history ? (
-          "Keyword"
+          "Palabra clave"
         ) : (
           <SortableHeader
             column={column}
-            label="Keyword"
+            label="Palabra clave"
             className={RANK_TRACKING_HEADER_CLASS}
           />
         ),
@@ -75,7 +78,7 @@ export function LocalKeywordsTable({
           type="button"
           className="text-left font-medium decoration-dotted underline-offset-2 hover:underline"
           aria-pressed={row.id === selectedKeywordId}
-          title="View ranking map"
+          title="Ver mapa de posiciones"
           onClick={(event) => {
             event.stopPropagation();
             onSelect(row.id);
@@ -95,8 +98,9 @@ export function LocalKeywordsTable({
           (check): ColumnDef<KeywordRow> => ({
             id: check.id,
             header: () => (
-              <span title={new Date(check.createdAt).toLocaleString()}>
-                {new Date(check.createdAt).toLocaleString(undefined, {
+              <span title={localDate(check.createdAt)}>
+                {new Date(check.createdAt).toLocaleString("es-ES", {
+                  timeZone: "Europe/Madrid",
                   month: "short",
                   day: "numeric",
                   hour: "numeric",
@@ -121,15 +125,16 @@ export function LocalKeywordsTable({
                   type="button"
                   className="font-mono text-xs decoration-dotted underline-offset-2 hover:underline aria-pressed:text-primary"
                   aria-pressed={scan.id === selectedScanId}
-                  title={`View map for ${row.original.keyword}, ${new Date(check.createdAt).toLocaleString()}`}
+                  title={`Ver mapa de ${row.original.keyword}, ${localDate(check.createdAt)}`}
                   onClick={(event) => {
                     event.stopPropagation();
                     onSelect(row.id, scan.id);
                   }}
                 >
                   {scan.status === LocalScanStatus.Failed
-                    ? "Failed"
-                    : (scan.summary?.averageRank ?? "—")}
+                    ? "Fallida"
+                    : (scan.summary?.averageRank?.toLocaleString("es-ES") ??
+                      "—")}
                 </button>
               );
             },
@@ -144,11 +149,13 @@ export function LocalKeywordsTable({
         header: ({ column }) => (
           <SortableHeader
             column={column}
-            label="Avg. rank"
+            label="Posición media"
             className={RANK_TRACKING_HEADER_CLASS}
           />
         ),
-        cell: ({ row }) => row.original.latest?.summary?.averageRank ?? "—",
+        cell: ({ row }) =>
+          row.original.latest?.summary?.averageRank?.toLocaleString("es-ES") ??
+          "—",
         meta: { cellClassName: "font-mono text-xs" },
         sortUndefined: "last",
       },
@@ -158,7 +165,7 @@ export function LocalKeywordsTable({
         header: ({ column }) => (
           <SortableHeader
             column={column}
-            label="Top-3 coverage"
+            label="Cobertura top 3"
             className={RANK_TRACKING_HEADER_CLASS}
           />
         ),
@@ -175,7 +182,7 @@ export function LocalKeywordsTable({
         header: ({ column }) => (
           <SortableHeader
             column={column}
-            label="Points found"
+            label="Presencia"
             className={RANK_TRACKING_HEADER_CLASS}
           />
         ),
@@ -192,7 +199,7 @@ export function LocalKeywordsTable({
         header: ({ column }) => (
           <SortableHeader
             column={column}
-            label="Last checked"
+            label="Última medición"
             className={RANK_TRACKING_HEADER_CLASS}
           />
         ),
@@ -217,12 +224,11 @@ export function LocalKeywordsTable({
       activeRowId={selectedKeywordId}
       onRowClick={(row) => onSelect(row.id)}
       empty={{
-        title: "Add keywords to start tracking",
-        description:
-          "Enter the searches customers use to find this business. Then check its rankings across the map.",
-        action: (
+        title: "Sin palabras clave",
+        description: "Aún no se han configurado búsquedas para esta oficina.",
+        action: onManage && (
           <Button size="sm" onClick={onManage}>
-            Add keywords
+            Añadir palabras clave
           </Button>
         ),
       }}
@@ -231,17 +237,17 @@ export function LocalKeywordsTable({
 }
 
 function LastChecked({ scan }: { scan: KeywordRow["latest"] }) {
-  if (!scan) return "Not checked";
+  if (!scan) return "Sin medir";
   return (
     <span className="flex flex-wrap items-center gap-2">
-      {new Date(scan.createdAt).toLocaleString()}
+      {localDate(scan.createdAt)}
       {scan.status !== LocalScanStatus.Completed && (
         <Badge
           variant={
             scan.status === LocalScanStatus.Failed ? "destructive" : "secondary"
           }
         >
-          {scan.status === LocalScanStatus.Running ? "Checking" : scan.status}
+          {localStatusLabel[scan.status]}
         </Badge>
       )}
     </span>

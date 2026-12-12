@@ -154,6 +154,11 @@ export default defineConfig(
               mode,
             })
           : cloudflare({
+              // Keep Playwright's synthetic clients out of the developer's D1.
+              persistState:
+                command === "serve" && process.env.OPENSEO_TEST_PERSIST_DIR
+                  ? { path: process.env.OPENSEO_TEST_PERSIST_DIR }
+                  : true,
               ...(standalone
                 ? { configPath: "./wrangler.standalone.json" }
                 : {}),

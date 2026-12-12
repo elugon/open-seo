@@ -1,8 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import type { Map } from "leaflet";
 import { TileLayer, useMap, useMapEvents } from "react-leaflet";
-import { QueryError } from "@/client/components/QueryState";
+import type { MapState } from "@/shared/open-map";
 import { getLocalMapCopyright } from "@/serverFunctions/google-maps";
 import type { GoogleMapsViewport } from "@/types/schemas/google-maps";
 import googleMapsLogo from "./google-maps-logo.svg";
@@ -21,10 +21,16 @@ function readViewport(map: Map): GoogleMapsViewport {
   };
 }
 
-export function GoogleMapsTiles({ projectId }: { projectId: string }) {
+export function GoogleMapsTiles({
+  projectId,
+  onState,
+}: {
+  projectId: string;
+  onState: (state: MapState) => void;
+}) {
   const map = useMap();
+  const tileError = useRef(false);
   const [viewport, setViewport] = useState(() => readViewport(map));
-  // The map only moves when its container resizes and the grid is refitted.
   useMapEvents({ moveend: () => setViewport(readViewport(map)) });
   const copyright = useQuery({
     queryKey: ["localSeo", projectId, "map-copyright", viewport],
@@ -36,35 +42,30 @@ export function GoogleMapsTiles({ projectId }: { projectId: string }) {
     retry: false,
   });
 
-  if (copyright.isError) {
-    return (
-      <div className="absolute inset-x-4 top-4 z-[1000]">
-        <QueryError
-          error={copyright.error}
-          title="Google Maps unavailable"
-          fallback="Map tiles could not load. Check the map key's access and quota, or view rankings in Points."
-          onRetry={() => void copyright.refetch()}
-          isRetrying={copyright.isFetching}
-        />
-      </div>
-    );
-  }
-  if (copyright.isPending) {
-    return (
-      <div
-        role="status"
-        className="absolute inset-x-0 top-4 z-[1000] text-center text-sm"
-      >
-        Loading Google Maps…
-      </div>
-    );
-  }
+  useEffect(() => {
+    if (copyright.isError) onState("failed");
+  }, [copyright.isError, onState]);
+  if (copyright.isError || copyright.isPending) return null;
 
   return (
     <>
       <TileLayer
         url={`/api/local-seo/maps/${encodeURIComponent(projectId)}/{z}/{x}/{y}`}
         maxZoom={22}
+        eventHandlers={{
+          loading: () => {
+            tileError.current = false;
+            onState("loading");
+          },
+          tileerror: () => {
+            tileError.current = true;
+            onState("failed");
+          },
+          // Leaflet fires load once the batch settles, even if a tile failed.
+          load: () => {
+            if (!tileError.current) onState("ready");
+          },
+        }}
       />
       <div className="leaflet-bottom leaflet-left">
         <div className="leaflet-control local-google-maps-logo">
