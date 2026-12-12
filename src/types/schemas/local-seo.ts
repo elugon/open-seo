@@ -27,7 +27,9 @@ export const localLookupSchema = localProjectSchema.extend({
   /** A DataForSEO location name from the city search, e.g. "Pittsburgh,Pennsylvania,United States". */
   locationName: z.string().trim().min(1).max(200),
 });
-export const MAX_LOCAL_KEYWORDS = 20;
+export const MAX_LOCAL_KEYWORDS = 30;
+const MAX_GRID_SIZE = 5;
+export const MAX_LOCAL_SEARCHES = MAX_LOCAL_KEYWORDS * MAX_GRID_SIZE ** 2;
 export const MAX_LOCAL_KEYWORD_LENGTH = 120;
 const localKeywordsSchema = z
   .array(z.string().trim().min(1).max(MAX_LOCAL_KEYWORD_LENGTH))
@@ -36,7 +38,7 @@ export const updateLocalKeywordsSchema = localTrackerIdSchema.extend({
   keywords: localKeywordsSchema,
 });
 const localAreaShape = {
-  gridSize: z.union([z.literal(3), z.literal(5)]),
+  gridSize: z.union([z.literal(3), z.literal(MAX_GRID_SIZE)]),
   spacingKm: z.number().min(0.25).max(10),
 };
 export const createLocalTrackerSchema = localProjectSchema.extend({

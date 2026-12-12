@@ -13,6 +13,7 @@ import {
 import { LocalScheduleService as service } from "./LocalScheduleService";
 import { runScheduledLocalChecks } from "./scheduledLocalChecks";
 import { localScheduleInstant } from "@/shared/local-schedule";
+import { updateLocalKeywordsSchema } from "@/types/schemas/local-seo";
 import { AppError } from "@/server/lib/errors";
 
 const mocks = vi.hoisted(() => ({
@@ -97,6 +98,42 @@ afterEach(() => {
 afterAll(() => db.close());
 
 describe("local schedule", () => {
+  it("accepts 30 local keywords and rejects a 31st", () => {
+    const input = {
+      ...office,
+      trackerId: crypto.randomUUID(),
+      keywords: Array.from({ length: 30 }, (_, i) => `term ${i}`),
+    };
+    expect(updateLocalKeywordsSchema.safeParse(input).success).toBe(true);
+    input.keywords.push("extra");
+    expect(updateLocalKeywordsSchema.safeParse(input).success).toBe(false);
+  });
+
+  it("runs two large offices on successive ticks without repeating either", async () => {
+    mocks.getTracker.mockResolvedValue({
+      tracker: {},
+      checks: [],
+      estimate: { searches: 750, costCredits: 2257 },
+    });
+    for (const trackerId of ["terrassa", "valencia"]) {
+      await service.update(actor, {
+        ...office,
+        trackerId,
+        schedule: { ...schedule, maxCostCredits: 2257 },
+      });
+    }
+    due();
+    await runScheduledLocalChecks();
+    expect(mocks.start).toHaveBeenCalledTimes(1);
+    await runScheduledLocalChecks();
+    await runScheduledLocalChecks();
+    expect(mocks.start).toHaveBeenCalledTimes(2);
+    expect(mocks.start.mock.calls.map(([input]) => input)).toEqual([
+      expect.objectContaining({ trackerId: "terrassa" }),
+      expect.objectContaining({ trackerId: "valencia" }),
+    ]);
+  });
+
   it("takes a slot only once across concurrent ticks and keeps Madrid time across DST", async () => {
     await enable();
     expect((await get())?.nextCheckAt).toBe("2027-03-19T09:00:00.000Z");
