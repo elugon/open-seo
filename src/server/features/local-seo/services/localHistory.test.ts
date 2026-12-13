@@ -11,6 +11,7 @@ import {
 } from "../../../../../tests/localSeoTestSetup";
 
 import { describe, expect, it } from "vitest";
+import { loadLocalSummary } from "./localSummary";
 import { LocalProfileService } from "./LocalProfileService";
 import {
   collectLocalProfile,
@@ -21,6 +22,109 @@ import { LocalScheduleRepository } from "../repositories/LocalScheduleRepository
 import { finalizeLocalCheck, prepareLocalCheck } from "./localSeoCollection";
 import { LocalSeoRepository as repo } from "../repositories/LocalSeoRepository";
 import { LocalScanStatus } from "@/shared/local-seo";
+
+describe("office summary", () => {
+  it("keeps a completed measurement selected while a newer check is queued", async () => {
+    mocks.search.mockImplementation(async (searches: unknown[]) =>
+      searches.map(() => ({
+        status: "fulfilled",
+        value: [
+          { cid: business.cid, title: business.title, rank_absolute: 1 },
+          { cid: "other", title: "Other", rank_absolute: 2 },
+          { cid: "fourth", title: "Fourth", rank_absolute: 4 },
+        ],
+      })),
+    );
+    const scan = await searchedScan();
+    await finalizeLocalCheck(customer.projectId, scan.checkId);
+    const input = { projectId: customer.projectId, trackerId: scan.trackerId };
+    const { estimate } = await LocalSeoService.getTracker(
+      input.projectId,
+      input.trackerId,
+    );
+    const queued = await LocalSeoService.startCheck(
+      {
+        ...input,
+        maxCostCredits: estimate.costCredits,
+        requestId: crypto.randomUUID(),
+      },
+      customer,
+    );
+    const event = {
+      ...input,
+      occurredOn: "2020-01-01",
+      category: "Fotografías" as const,
+      description: "Galería",
+      shared: true,
+    };
+    await LocalProfileService.addActivity(event, customer.userId);
+    await LocalProfileService.addActivity(
+      { ...event, shared: false, description: "Privado" },
+      customer.userId,
+    );
+    await LocalProfileService.addActivity(
+      { ...event, occurredOn: "2099-01-01" },
+      customer.userId,
+    );
+    const summary = await loadLocalSummary(input);
+    expect(summary).toMatchObject({
+      check: { id: scan.checkId },
+      provisional: false,
+      summary: { completed: 9, top3: 9 },
+      rivals: [{ title: "Other", top3: 9, top3Percent: 100 }],
+    });
+    expect(summary?.activity).toEqual([
+      {
+        occurredOn: event.occurredOn,
+        category: event.category,
+        description: event.description,
+      },
+    ]);
+    expect(
+      await loadLocalSummary({ ...input, checkId: queued.id }),
+    ).toMatchObject({ provisional: true, comparison: null });
+  });
+  it("returns only the last ten shared activities through the Madrid start day, even across midnight", async () => {
+    const scan = await searchedScan();
+    await finalizeLocalCheck(customer.projectId, scan.checkId);
+    const input = { projectId: customer.projectId, trackerId: scan.trackerId };
+    await client.execute({
+      sql: "UPDATE local_rank_checks SET created_at=?, completed_at=? WHERE id=?",
+      args: ["2026-01-11T23:59:00Z", "2026-01-12T23:01:00Z", scan.checkId],
+    });
+    const dates = Array.from(
+      { length: 13 },
+      (_, i) => "2026-01-" + String(13 - i).padStart(2, "0"),
+    );
+    for (const occurredOn of dates) {
+      await LocalProfileService.addActivity(
+        {
+          ...input,
+          occurredOn,
+          category: "Fotografías",
+          description: "Galería",
+          shared: true,
+        },
+        customer.userId,
+      );
+    }
+    const summary = await loadLocalSummary(input);
+    expect(summary?.activity.map((item) => item.occurredOn)).toEqual(
+      dates.slice(1, 11),
+    );
+  });
+  it("rejects check IDs outside the selected office or project", async () => {
+    const scan = await startedScan();
+    const { input } = await trackerAndInput();
+    expect(await loadLocalSummary(input)).toBeNull();
+    await expect(
+      loadLocalSummary({ ...input, checkId: scan.checkId }),
+    ).rejects.toThrow("NOT_FOUND");
+    await expect(
+      loadLocalSummary({ projectId: "project-b", trackerId: scan.trackerId }),
+    ).rejects.toThrow("NOT_FOUND");
+  });
+});
 
 describe("local business profile history", () => {
   it("includes the profile once in a multi-keyword approval", async () => {

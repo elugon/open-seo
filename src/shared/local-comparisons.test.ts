@@ -45,6 +45,8 @@ describe("local visibility comparisons", () => {
       last: { found: 3, top3Percent: 50 },
       improved: 1,
       declined: 1,
+      appeared: 1,
+      disappeared: 1,
     });
     expect(comparison?.pairs.map((pair) => pair.change)).toEqual([
       "disappeared",
@@ -184,4 +186,27 @@ it("keeps a Place ID starred when a comparison supplies its CID, never matching 
       ),
     ).toMatchObject([{ pinned: true }, { pinned: false }]);
   }
+});
+
+it("identifies rival leads including absences but excludes failed points and ties", () => {
+  const current = observation([3, null, "failed", 1, 2]);
+  const [rival] = localCompetitors(
+    {
+      ...current,
+      results: current.points.map(({ id }) => ({
+        title: "Rival",
+        cid: "r",
+        placeId: null,
+        pointId: id,
+        rank: 2,
+        rating: null,
+        reviews: null,
+      })),
+    },
+    undefined,
+    { cid: "a", placeId: null },
+    [],
+  );
+  expect(rival.leadingPoints.map((point) => point.id)).toEqual(["0", "1"]);
+  expect(rival).toMatchObject({ ahead: 1, behind: 1 });
 });

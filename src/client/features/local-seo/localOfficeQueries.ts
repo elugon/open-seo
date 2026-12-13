@@ -8,6 +8,7 @@ export function localOfficeOptions(projectId: string) {
   return queryOptions({
     queryKey: ["localSeo", projectId, "trackers"],
     queryFn: () => listLocalTrackers({ data: { projectId } }),
+    refetchOnWindowFocus: "always",
     refetchInterval: ({ state }) =>
       state.data?.some(
         ({ status }) => status !== null && isLocalScanActive(status),

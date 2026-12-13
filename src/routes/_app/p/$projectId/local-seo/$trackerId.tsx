@@ -16,7 +16,16 @@ function LocalSeoDetailRoute() {
       trackerId={trackerId}
       search={search}
       onSearchChange={(next) =>
-        void navigate({ from: Route.fullPath, search: next, replace: true })
+        void navigate({
+          from: Route.fullPath,
+          search: next,
+          replace:
+            next.view === search.view &&
+            next.keyword === search.keyword &&
+            next.scan === search.scan &&
+            next.compare === search.compare &&
+            next.check === search.check,
+        })
       }
     />
   );

@@ -2,9 +2,19 @@ import { z } from "zod";
 
 export const localSeoSearchSchema = z.object({
   view: z
-    .enum(["map", "history", "competitors", "profile", "activity"])
+    .enum([
+      "summary",
+      "keywords",
+      "reports",
+      "map",
+      "history",
+      "competitors",
+      "profile",
+      "activity",
+    ])
     .optional()
     .catch(undefined),
+  check: z.uuid().optional(),
   keyword: z.uuid().optional(),
   scan: z.uuid().optional(),
   compare: z.uuid().optional(),

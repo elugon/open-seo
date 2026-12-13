@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, lt, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, lt, lte, or, sql } from "drizzle-orm";
 import type { z } from "zod";
 import { db } from "@/db";
 import { runBatch } from "@/db/runBatch";
@@ -116,6 +116,29 @@ async function history({
   };
 }
 
+const activityFields = {
+  occurredOn: activities.occurredOn,
+  category: activities.category,
+  description: activities.description,
+};
+const activityOrder = [
+  desc(activities.occurredOn),
+  desc(activities.createdAt),
+  desc(activities.id),
+];
+
+function activityScope(
+  projectId: string,
+  trackerId: string,
+  sharedOnly: boolean,
+) {
+  return and(
+    eq(trackers.projectId, projectId),
+    eq(trackers.id, trackerId),
+    sharedOnly ? eq(activities.shared, true) : undefined,
+  );
+}
+
 async function listActivity(
   projectId: string,
   trackerId: string,
@@ -124,27 +147,34 @@ async function listActivity(
   return db
     .select({
       id: activities.id,
-      occurredOn: activities.occurredOn,
-      category: activities.category,
-      description: activities.description,
+      ...activityFields,
       author: user.name,
       shared: activities.shared,
     })
     .from(activities)
     .innerJoin(trackers, eq(trackers.id, activities.trackerId))
     .leftJoin(user, eq(user.id, activities.authorId))
+    .where(activityScope(projectId, trackerId, sharedOnly))
+    .orderBy(...activityOrder);
+}
+
+async function summaryActivity(
+  projectId: string,
+  trackerId: string,
+  through: string,
+) {
+  return db
+    .select(activityFields)
+    .from(activities)
+    .innerJoin(trackers, eq(trackers.id, activities.trackerId))
     .where(
       and(
-        eq(trackers.projectId, projectId),
-        eq(trackers.id, trackerId),
-        sharedOnly ? eq(activities.shared, true) : undefined,
+        activityScope(projectId, trackerId, true),
+        lte(activities.occurredOn, through),
       ),
     )
-    .orderBy(
-      desc(activities.occurredOn),
-      desc(activities.createdAt),
-      desc(activities.id),
-    );
+    .orderBy(...activityOrder)
+    .limit(10);
 }
 
 async function addActivity(activity: typeof activities.$inferInsert) {
@@ -170,6 +200,7 @@ export const LocalProfileRepository = {
   latestProfiles,
   history,
   listActivity,
+  summaryActivity,
   addActivity,
   shareActivity,
 };

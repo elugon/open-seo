@@ -90,7 +90,15 @@ function OfficeCard({
             {localAreaLabel(office, unit)}
           </span>
         </div>
-        <dl className="mt-auto grid grid-cols-2 gap-3 border-y py-3">
+        <dl className="mt-auto grid grid-cols-2 md:grid-cols-3 gap-3 border-y py-3">
+          <div>
+            <dt className="text-xs text-muted-foreground">
+              Visibilidad en el top 20
+            </dt>
+            <dd className="text-lg font-semibold tabular-nums">
+              {localPercent(office.visibilityPercent)}
+            </dd>
+          </div>
           <div>
             <dt className="text-xs text-muted-foreground">
               Cobertura en el top 3

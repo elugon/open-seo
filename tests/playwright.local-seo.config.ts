@@ -57,7 +57,7 @@ function server(mode: "password" | "cloudflare_access", port: number) {
 
 export default defineConfig({
   testDir: ".",
-  testMatch: "local-seo.e2e.ts",
+  testMatch: "local-seo*.e2e.ts",
   outputDir: "../test-results/local-seo",
   workers: 1,
   timeout: 120_000,

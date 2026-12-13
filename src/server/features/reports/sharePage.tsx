@@ -70,17 +70,17 @@ main p{max-width:28rem;margin:0;color:var(--muted)}
 // the sheet to the window, not the button). The label is the feedback.
 const SHARE_SCRIPT = `
 document.getElementById("share").addEventListener("click",async function(){
-  var url=location.href,label=this.querySelector("span");
+  var url=location.href,label=this.querySelector("span"),es=document.documentElement.lang==="es";
   if(matchMedia("(pointer: coarse)").matches&&navigator.share){
     try{await navigator.share({title:document.title,url:url})}catch(e){}
     return;
   }
-  try{await navigator.clipboard.writeText(url);label.textContent="Link copied"}
-  catch(e){label.textContent="Copy failed"}
-  setTimeout(function(){label.textContent="Share"},2000);
+  try{await navigator.clipboard.writeText(url);label.textContent=es?"Enlace copiado":"Link copied"}
+  catch(e){label.textContent=es?"No se pudo copiar":"Copy failed"}
+  setTimeout(function(){label.textContent=es?"Compartir":"Share"},2000);
 });`;
 
-function TryButton() {
+function TryButton({ spanish = false }: { spanish?: boolean }) {
   return (
     <a
       className="btn primary"
@@ -88,22 +88,24 @@ function TryButton() {
       target="_blank"
       rel="noreferrer"
     >
-      Try OpenSEO
+      {spanish ? "Probar OpenSEO" : "Try OpenSEO"}
     </a>
   );
 }
 
 function Document({
+  spanish = false,
   title,
   head,
   children,
 }: {
   title: string;
+  spanish?: boolean;
   head?: React.ReactNode;
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en">
+    <html lang={spanish ? "es" : "en"}>
       <head>
         <meta charSet="utf-8" />
         <meta
@@ -180,6 +182,9 @@ export async function renderSharePage(
     );
   }
 
+  const spanish = /^es(?:-|,|;|$)/i.test(
+    request.headers.get("accept-language") ?? "",
+  );
   const description = shareDescription(report.summary);
   const canonical = `${new URL(request.url).origin}${sharePath(token)}`;
   const domain = domainField.safeParse(report.projectDomain);
@@ -193,6 +198,7 @@ export async function renderSharePage(
 
   return htmlResponse(
     <Document
+      spanish={spanish}
       title={report.title}
       head={
         <>
@@ -224,7 +230,13 @@ export async function renderSharePage(
         <div className="title">
           <h1>{report.title}</h1>
           <p className="meta">
-            Made with OpenSEO · Updated {formatRelativeTime(report.updatedAt)}
+            {spanish
+              ? "Creado con OpenSEO · Actualizado el " +
+                new Date(report.updatedAt).toLocaleDateString("es-ES", {
+                  timeZone: "Europe/Madrid",
+                })
+              : "Made with OpenSEO · Updated " +
+                formatRelativeTime(report.updatedAt)}
           </p>
         </div>
         <div className="actions">
@@ -244,9 +256,9 @@ export async function renderSharePage(
               <line x1="8.59" x2="15.42" y1="13.51" y2="17.49" />
               <line x1="15.41" x2="8.59" y1="6.51" y2="10.49" />
             </svg>
-            <span>Share</span>
+            <span>{spanish ? "Compartir" : "Share"}</span>
           </button>
-          <TryButton />
+          <TryButton spanish={spanish} />
         </div>
       </header>
       <iframe

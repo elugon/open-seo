@@ -4,7 +4,7 @@ import {
   useMutation,
   useQueryClient,
 } from "@tanstack/react-query";
-import { Grid3x3, Pencil, Play } from "lucide-react";
+import { Grid3x3, Pencil, Play, Settings2 } from "lucide-react";
 import { getLocalTracker, startLocalCheck } from "@/serverFunctions/local-seo";
 import { ConfirmDialog } from "@/client/components/ConfirmDialog";
 import { Button } from "@/client/components/ui/button";
@@ -21,6 +21,8 @@ import {
   localAreaLabel,
   LocalScanStatus,
 } from "@/shared/local-seo";
+import { LocalSummary } from "./LocalSummary";
+import { LocalReports } from "./LocalReports";
 import { LocalAreaDialog } from "./LocalAreaDialog";
 import { LocalKeywordMap } from "./LocalKeywordMap";
 import { LocalKeywordsDialog } from "./LocalKeywordsDialog";
@@ -32,11 +34,14 @@ import type { LocalTrackerData } from "./localDisplay";
 import type { LocalSeoSearch } from "@/types/schemas/local-seo-search";
 
 const tabs = [
+  ["summary", "Resumen"],
   ["map", "Mapa"],
+  ["keywords", "Palabras clave"],
   ["history", "Evolución"],
   ["competitors", "Competidores"],
   ["profile", "Ficha"],
   ["activity", "Actividad"],
+  ["reports", "Informes"],
 ] as const;
 
 export function LocalTrackerDetail({
@@ -51,6 +56,7 @@ export function LocalTrackerDetail({
   onSearchChange: (search: LocalSeoSearch) => void;
 }) {
   const queryClient = useQueryClient();
+  const [configure, setConfigure] = useState(false);
   const unit = useDistanceUnit();
   const [dialog, setDialog] = useState<"area" | "keywords" | null>(null);
   const [confirm, setConfirm] = useState<{
@@ -65,6 +71,7 @@ export function LocalTrackerDetail({
       }),
     initialPageParam: null as LocalTrackerData["nextCursor"],
     getNextPageParam: (page) => page.nextCursor,
+    refetchOnWindowFocus: "always",
     refetchInterval: (state) =>
       state.state.data?.pages[0]?.checks.some((check) =>
         isLocalScanActive(check.status),
@@ -117,65 +124,83 @@ export function LocalTrackerDetail({
   const searchesDone = scans
     .filter((scan) => scan.checkId === active?.id)
     .reduce((total, scan) => total + (scan.summary?.completed ?? 0), 0);
-  const view = search.view ?? "map";
+  const view =
+    search.view ??
+    (search.keyword || search.scan || search.point || search.compare
+      ? "map"
+      : "summary");
+  const pagination = {
+    hasMore: query.hasNextPage,
+    loadingMore: query.isFetchingNextPage,
+    loadMore: () => void query.fetchNextPage(),
+  };
 
   return (
     <div className="min-w-0 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
-          <h2 className="text-xl font-semibold tracking-tight wrap-anywhere">
-            {tracker.alias || tracker.title}
-          </h2>
-          <p className="text-sm text-muted-foreground">{tracker.address}</p>
           <p className="text-xs text-muted-foreground">
-            Área actual · {localAreaLabel(tracker, unit)} · Móvil
+            {keywords.length}{" "}
+            {keywords.length === 1 ? "palabra clave" : "palabras clave"} ·{" "}
+            {localAreaLabel(tracker, unit)} · Móvil
             {tracker.archivedAt ? " · Archivada" : ""}
           </p>
         </div>
         {editable && (
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={!!active}
-              onClick={() => setDialog("area")}
-            >
-              <Grid3x3 />
-              Área
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={!!active}
-              onClick={() => setDialog("keywords")}
-            >
-              <Pencil />
-              Palabras clave
-            </Button>
-            {data.canAdmin && estimate && (
-              <LocalSchedule
-                projectId={projectId}
-                trackerId={trackerId}
-                costCredits={estimate.costCredits}
-              />
-            )}
-            {estimate && (
-              <Button
-                size="sm"
-                disabled={!keywords.length || !!active}
-                pending={start.isPending}
-                onClick={() => {
-                  start.reset();
-                  setConfirm({ requestId: crypto.randomUUID(), estimate });
-                }}
-              >
-                <Play />
-                {active ? "Midiendo…" : "Medir posiciones"}
-              </Button>
-            )}
-          </div>
+          <Button
+            size="sm"
+            variant="outline"
+            aria-expanded={configure}
+            onClick={() => setConfigure(!configure)}
+          >
+            <Settings2 />
+            Configuración
+          </Button>
         )}
       </div>
+      {editable && configure && (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border p-3">
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!!active}
+            onClick={() => setDialog("area")}
+          >
+            <Grid3x3 />
+            Área
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!!active}
+            onClick={() => setDialog("keywords")}
+          >
+            <Pencil />
+            Palabras clave
+          </Button>
+          {data.canAdmin && estimate && (
+            <LocalSchedule
+              projectId={projectId}
+              trackerId={trackerId}
+              costCredits={estimate.costCredits}
+            />
+          )}
+          {estimate && (
+            <Button
+              size="sm"
+              disabled={!keywords.length || !!active}
+              pending={start.isPending}
+              onClick={() => {
+                start.reset();
+                setConfirm({ requestId: crypto.randomUUID(), estimate });
+              }}
+            >
+              <Play />
+              {active ? "Midiendo…" : "Medir posiciones"}
+            </Button>
+          )}
+        </div>
+      )}
       {active && (
         <div
           role="status"
@@ -206,17 +231,19 @@ export function LocalTrackerDetail({
         value={view}
         onValueChange={(next) =>
           onSearchChange({
-            ...search,
+            ...(["summary", "reports"].includes(String(next))
+              ? { check: search.check }
+              : { ...search, check: undefined }),
             view: tabs.find(([key]) => key === next)?.[0],
           })
         }
         className="min-w-0 gap-4"
       >
-        <div className="overflow-x-auto border-b pb-1">
+        <div className="overflow-x-auto border-b border-border pb-1">
           <TabsList
             aria-label="Seguimiento de la oficina"
             variant="line"
-            className="gap-1 sm:gap-4"
+            className="w-full flex-wrap justify-start gap-1 group-data-horizontal/tabs:h-auto *:h-8 *:flex-none sm:gap-x-3"
           >
             {tabs.map(([key, label]) => (
               <TabsTrigger key={key} value={key}>
@@ -225,6 +252,24 @@ export function LocalTrackerDetail({
             ))}
           </TabsList>
         </div>
+        <TabsContent value="summary" className="min-w-0">
+          <LocalSummary
+            projectId={projectId}
+            data={data}
+            checkId={search.check}
+            onSearchChange={onSearchChange}
+            {...pagination}
+          />
+        </TabsContent>
+        <TabsContent value="reports" className="min-w-0">
+          <LocalReports
+            onSelect={(check) => onSearchChange({ view: "reports", check })}
+            projectId={projectId}
+            data={data}
+            checkId={search.check}
+            {...pagination}
+          />
+        </TabsContent>
         <TabsContent value="profile">
           <LocalProfile
             projectId={projectId}
@@ -240,7 +285,7 @@ export function LocalTrackerDetail({
             canEdit={editable}
           />
         </TabsContent>
-        {view !== "profile" && view !== "activity" && (
+        {["map", "history", "competitors", "keywords"].includes(view) && (
           <TabsContent value={view} className="min-w-0 space-y-4">
             <LocalKeywordMap
               projectId={projectId}
@@ -250,9 +295,7 @@ export function LocalTrackerDetail({
               onManage={
                 editable && !active ? () => setDialog("keywords") : undefined
               }
-              hasMore={query.hasNextPage}
-              loadingMore={query.isFetchingNextPage}
-              loadMore={() => void query.fetchNextPage()}
+              {...pagination}
             />
             {query.isFetchNextPageError && (
               <p role="alert" className="text-destructive">

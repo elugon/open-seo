@@ -9,10 +9,21 @@ type Counts = {
   rankTotal: number;
 };
 
-export function summarizeLocalRanks({ rankTotal, ...counts }: Counts) {
+export function localCoveragePercent(
+  n: number,
+  completed: number,
+  precision: 0 | 2 = 0,
+) {
+  const scale = 10 ** precision;
+  return completed ? Math.round((n / completed) * 100 * scale) / scale : null;
+}
+
+export function summarizeLocalRanks(
+  { rankTotal, ...counts }: Counts,
+  precision: 0 | 2 = 0,
+) {
   const { completed, found, top3, top10 } = counts;
-  const coverage = (n: number) =>
-    completed ? Math.round((n / completed) * 100) : null;
+  const coverage = (n: number) => localCoveragePercent(n, completed, precision);
   return {
     ...counts,
     top3Percent: coverage(top3),
@@ -29,7 +40,10 @@ type Point = LocalGridPoint & {
   resultsCount: number | null;
 };
 
-export function summarizeLocalPoints(points: Pick<Point, "status" | "rank">[]) {
+export function summarizeLocalPoints(
+  points: Pick<Point, "status" | "rank">[],
+  precision: 0 | 2 = 0,
+) {
   const counts: Counts = {
     total: points.length,
     completed: 0,
@@ -47,7 +61,7 @@ export function summarizeLocalPoints(points: Pick<Point, "status" | "rank">[]) {
     if (rank <= 3) counts.top3++;
     if (rank <= 10) counts.top10++;
   }
-  return summarizeLocalRanks(counts);
+  return summarizeLocalRanks(counts, precision);
 }
 
 type Config = {
@@ -155,6 +169,8 @@ export function compareLocalScans(before: Observation, after: Observation) {
       pairs.length !== after.points.length,
     improved: pairs.filter((p) => p.change === "improved").length,
     declined: pairs.filter((p) => p.change === "declined").length,
+    appeared: pairs.filter((p) => p.change === "appeared").length,
+    disappeared: pairs.filter((p) => p.change === "disappeared").length,
     // Use the common denominator before rounding. Subtracting rounded
     // endpoints would turn a one-cell gain on a 3×3 grid into 12 pp.
     delta: top3Delta(first.top3, last.top3, pairs.length),
@@ -189,6 +205,25 @@ function businessGrid(data: Observation, business: Office) {
   }));
 }
 
+export function normalizeLocalBusinesses<T extends Office>(entries: T[]): T[] {
+  const byPlace = new Map<string, string>();
+  const byCid = new Map<string, string>();
+  for (const row of entries) {
+    if (row.placeId && row.cid) {
+      byPlace.set(row.placeId, row.cid);
+      byCid.set(row.cid, row.placeId);
+    }
+  }
+  // An unidentified listing can still be displayed at a single point.
+  // Never identify it by title or a per-scan database ID.
+  return entries.map((entry) => {
+    const cid =
+      entry.cid ?? (entry.placeId ? byPlace.get(entry.placeId) : null) ?? null;
+    const placeId = entry.placeId ?? (cid ? byCid.get(cid) : null) ?? null;
+    return { ...entry, cid, placeId };
+  });
+}
+
 export function localCompetitors(
   current: Observation,
   previous: Observation | undefined,
@@ -198,26 +233,12 @@ export function localCompetitors(
 ) {
   const comparison = previous && compareLocalScans(previous, current);
   const businesses = new Map<string, Result>();
-  const byPlace = new Map<string, string>();
-  const byCid = new Map<string, string>();
   const entries =
     comparison && previous
       ? [...current.results, ...previous.results]
       : current.results;
-  for (const row of entries) {
-    if (row.placeId && row.cid) {
-      byPlace.set(row.placeId, row.cid);
-      byCid.set(row.cid, row.placeId);
-    }
-  }
-  // An unidentified listing can still be displayed at a single point.
-  // Never identify it by title or a per-scan database ID.
-  for (const entry of entries) {
-    const cid =
-      entry.cid ?? (entry.placeId ? byPlace.get(entry.placeId) : null) ?? null;
-    const placeId = entry.placeId ?? (cid ? byCid.get(cid) : null) ?? null;
-    const row = { ...entry, cid, placeId };
-    if ((!cid && !row.placeId) || sameLocalBusiness(row, target)) continue;
+  for (const row of normalizeLocalBusinesses(entries)) {
+    if ((!row.cid && !row.placeId) || sameLocalBusiness(row, target)) continue;
     const [identity] = localBusinessIdentities(row);
     if (!businesses.has(identity)) businesses.set(identity, row);
   }
@@ -233,15 +254,17 @@ export function localCompetitors(
             { ...current, points },
           )
         : null;
+    const leadingPoints: Point[] = [];
     let ahead = 0,
       behind = 0;
     for (const point of points) {
       if (point.status !== LocalPointStatus.Completed || point.rank == null)
         continue;
       const rank = current.points.find((p) => p.id === point.id)?.rank;
-      if (rank == null) continue;
-      if (rank < point.rank) ahead++;
-      if (rank > point.rank) behind++;
+      if (rank == null || rank > point.rank) {
+        leadingPoints.push(point);
+        if (rank != null) behind++;
+      } else if (rank < point.rank) ahead++;
     }
     return {
       identity,
@@ -254,6 +277,7 @@ export function localCompetitors(
       trend,
       ahead,
       behind,
+      leadingPoints,
       own: offices.some((office) => sameLocalBusiness(business, office)),
     };
   });
