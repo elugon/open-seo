@@ -9,10 +9,21 @@ type Counts = {
   rankTotal: number;
 };
 
-export function summarizeLocalRanks({ rankTotal, ...counts }: Counts) {
+function localCoveragePercent(
+  n: number,
+  completed: number,
+  precision: 0 | 2 = 0,
+) {
+  const scale = 10 ** precision;
+  return completed ? Math.round((n / completed) * 100 * scale) / scale : null;
+}
+
+export function summarizeLocalRanks(
+  { rankTotal, ...counts }: Counts,
+  precision: 0 | 2 = 0,
+) {
   const { completed, found, top3, top10 } = counts;
-  const coverage = (n: number) =>
-    completed ? Math.round((n / completed) * 100) : null;
+  const coverage = (n: number) => localCoveragePercent(n, completed, precision);
   return {
     ...counts,
     top3Percent: coverage(top3),
@@ -29,7 +40,10 @@ type Point = LocalGridPoint & {
   resultsCount: number | null;
 };
 
-export function summarizeLocalPoints(points: Pick<Point, "status" | "rank">[]) {
+export function summarizeLocalPoints(
+  points: Pick<Point, "status" | "rank">[],
+  precision: 0 | 2 = 0,
+) {
   const counts: Counts = {
     total: points.length,
     completed: 0,
@@ -47,7 +61,7 @@ export function summarizeLocalPoints(points: Pick<Point, "status" | "rank">[]) {
     if (rank <= 3) counts.top3++;
     if (rank <= 10) counts.top10++;
   }
-  return summarizeLocalRanks(counts);
+  return summarizeLocalRanks(counts, precision);
 }
 
 type Config = {
@@ -189,6 +203,25 @@ function businessGrid(data: Observation, business: Office) {
   }));
 }
 
+function normalizeLocalBusinesses<T extends Office>(entries: T[]): T[] {
+  const byPlace = new Map<string, string>();
+  const byCid = new Map<string, string>();
+  for (const row of entries) {
+    if (row.placeId && row.cid) {
+      byPlace.set(row.placeId, row.cid);
+      byCid.set(row.cid, row.placeId);
+    }
+  }
+  // An unidentified listing can still be displayed at a single point.
+  // Never identify it by title or a per-scan database ID.
+  return entries.map((entry) => {
+    const cid =
+      entry.cid ?? (entry.placeId ? byPlace.get(entry.placeId) : null) ?? null;
+    const placeId = entry.placeId ?? (cid ? byCid.get(cid) : null) ?? null;
+    return { ...entry, cid, placeId };
+  });
+}
+
 export function localCompetitors(
   current: Observation,
   previous: Observation | undefined,
@@ -198,26 +231,12 @@ export function localCompetitors(
 ) {
   const comparison = previous && compareLocalScans(previous, current);
   const businesses = new Map<string, Result>();
-  const byPlace = new Map<string, string>();
-  const byCid = new Map<string, string>();
   const entries =
     comparison && previous
       ? [...current.results, ...previous.results]
       : current.results;
-  for (const row of entries) {
-    if (row.placeId && row.cid) {
-      byPlace.set(row.placeId, row.cid);
-      byCid.set(row.cid, row.placeId);
-    }
-  }
-  // An unidentified listing can still be displayed at a single point.
-  // Never identify it by title or a per-scan database ID.
-  for (const entry of entries) {
-    const cid =
-      entry.cid ?? (entry.placeId ? byPlace.get(entry.placeId) : null) ?? null;
-    const placeId = entry.placeId ?? (cid ? byCid.get(cid) : null) ?? null;
-    const row = { ...entry, cid, placeId };
-    if ((!cid && !row.placeId) || sameLocalBusiness(row, target)) continue;
+  for (const row of normalizeLocalBusinesses(entries)) {
+    if ((!row.cid && !row.placeId) || sameLocalBusiness(row, target)) continue;
     const [identity] = localBusinessIdentities(row);
     if (!businesses.has(identity)) businesses.set(identity, row);
   }

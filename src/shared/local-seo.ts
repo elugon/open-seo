@@ -1,4 +1,4 @@
-import { type DistanceUnit, formatDistance } from "@/shared/distance-unit";
+import { type DistanceUnit, formatDistance } from "./distance-unit";
 
 export enum LocalScanStatus {
   Queued = "queued",
