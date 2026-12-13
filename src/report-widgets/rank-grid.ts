@@ -10,6 +10,7 @@ import {
 import {
   COVERAGE_BANDS,
   RANK_BANDS,
+  rankLegendStates,
   RANK_STATES,
   rankMarker,
 } from "../shared/rank-map-presentation";
@@ -225,8 +226,9 @@ function render(figure: HTMLElement, cfg: RankGridConfig, grant?: string) {
     const coverage = cfg.coverage && selected < 0;
     thresholdLabel.style.display = coverage ? "" : "none";
     legend.replaceChildren();
-    const states = cfg.coverage
-      ? [RANK_STATES.outside, RANK_STATES.short, RANK_STATES.failed]
+    const selectedGrid = grids[selected];
+    const states = selectedGrid
+      ? rankLegendStates(Array.from(selectedGrid.byLocation.values()))
       : [RANK_STATES.missing];
     const bands = coverage
       ? COVERAGE_BANDS
@@ -247,7 +249,6 @@ function render(figure: HTMLElement, cfg: RankGridConfig, grant?: string) {
     legend.appendChild(hint);
     for (const m of markers) m.remove();
     markers.length = 0;
-    const selectedGrid = grids[selected];
     for (const [key, location] of cells) {
       const p = selectedGrid ? selectedGrid.byLocation.get(key) : location;
       if (!p) continue;
@@ -273,11 +274,17 @@ function render(figure: HTMLElement, cfg: RankGridConfig, grant?: string) {
         iconSize: [34, 34],
         iconAnchor: [17, 17],
       });
+      const description =
+        "description" in pin && typeof pin.description === "string"
+          ? pin.description
+          : pin.label;
+      const title = `Fila ${p.row + 1}, columna ${p.col + 1} · ${description}`;
       const marker = L.marker([p.lat, p.lng], {
         icon,
         keyboard: true,
-        title: "Punto " + (p.row + 1) + "," + (p.col + 1) + " · " + pin.label,
+        title,
       }).addTo(map);
+      marker.getElement()?.setAttribute("aria-label", title);
       const pop = el("div", "osw-pop");
       const head = el(
         "b",
@@ -295,7 +302,7 @@ function render(figure: HTMLElement, cfg: RankGridConfig, grant?: string) {
         const tr = el("tr");
         tr.append(
           el("td", undefined, k.keyword),
-          el("td", undefined, !q ? "Error" : rankMarker(q).description),
+          el("td", undefined, !q ? "Sin datos" : rankMarker(q).description),
           el("td", undefined, q?.top ? `#1 ${q.top}` : ""),
         );
         table.appendChild(tr);

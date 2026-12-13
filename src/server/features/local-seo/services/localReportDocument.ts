@@ -1,8 +1,10 @@
+import { searchBreakdown } from "@/shared/local-summary";
 import {
   COVERAGE_BANDS,
   RANK_BANDS,
   coverageMarker,
   rankMarker,
+  rankLegendStates,
 } from "@/shared/rank-map-presentation";
 import type { LocalSummary } from "./localSummary";
 
@@ -30,7 +32,7 @@ figure>svg:not(.osw-fallback){display:block}figure>svg{width:min(100%,360px);mar
 .key{display:inline-block;margin:4px 10px 4px 0;white-space:nowrap}
 .key i{display:inline-block;width:12px;height:12px;margin-right:5px;border-radius:50%}
 @media(max-width:480px){th,td{font-size:12px;padding:7px 3px} .grids{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media print{body{padding:0;font-size:11pt}article,tr,figure,dl{break-inside:avoid}h2,h3{break-after:avoid}.grids{grid-template-columns:repeat(3,minmax(0,1fr))}*{print-color-adjust:exact;-webkit-print-color-adjust:exact}}
+@media print{body{padding:0;font-size:11pt}article,tr,figure,dl{break-inside:avoid}h2,h3{break-after:avoid}.positions{break-before:page;margin-top:0}.grids{grid-template-columns:repeat(3,minmax(0,1fr))}*{print-color-adjust:exact;-webkit-print-color-adjust:exact}}
 `;
 
 function text(value: string) {
@@ -133,6 +135,10 @@ function evolution(data: LocalSummary) {
 
 export function localReportDocument(data: LocalSummary) {
   const { office, profile, keywords, summary: s, activity, rivals } = data;
+  const breakdown = searchBreakdown(s);
+  const states = rankLegendStates(
+    data.points.flatMap((point) => point.keywords),
+  );
   const name = office.alias || office.title;
   const day = date(data.check.createdAt);
   const title = `SEO local · ${name} · ${day}`;
@@ -148,6 +154,8 @@ export function localReportDocument(data: LocalSummary) {
   ]
     .map(([label, value]) => `<div><dt>${label}</dt><dd>${value}</dd></div>`)
     .join("")}</dl>
+  <h3>Detalle de las búsquedas · Cobertura técnica ${percent(breakdown.coverage)}</h3>
+  <p>${breakdown.rows.map(([label, count]) => text(label) + " (" + count + ")").join(" · ")}</p>
   <h2>Ficha de Google Maps</h2>
   ${profile?.status === "completed" ? `<p>${text(profile.category ?? "")} · Valoración: ${number(profile.rating)} · Reseñas: ${number(profile.reviews)} · Fotografías: ${number(profile.photos)}</p>` : "<p>No hay datos de la ficha para esta fecha.</p>"}
   <h2>Mapa de cobertura</h2>${map(data)}
@@ -176,8 +184,8 @@ export function localReportDocument(data: LocalSummary) {
           .join("")}</ul>`
       : "<p>Sin actuaciones compartidas hasta esta fecha.</p>"
   }
-  <h2>Metodología</h2><p>Se analizaron ${keywords.length} palabras clave en ${data.points.length} puntos. La cobertura indica en qué porcentaje de búsquedas completadas aparece la ficha entre los primeros 3, 10 o 20 resultados. La posición media solo incluye apariciones. Las búsquedas fallidas y pendientes quedan fuera de los porcentajes.</p>
-  <h2>Posiciones por punto</h2><small>${legend(RANK_BANDS)}<br>20+ Fuera del top 20 · ? Sin aparición en una lista corta · ! Error · – Sin datos</small>
+  <h2>Metodología</h2><p>${keywords.length === 1 ? "Se analizó 1 palabra clave" : `Se analizaron ${keywords.length} palabras clave`} en ${data.points.length} puntos. La cobertura indica en qué porcentaje de búsquedas completadas aparece la ficha entre los primeros 3, 10 o 20 resultados. La posición media solo incluye apariciones. Las búsquedas fallidas y pendientes quedan fuera de los porcentajes.</p>
+  <h2 class="positions">Posiciones por punto</h2><small>${legend(RANK_BANDS)}<br>${states.map((state) => text(state.label + " " + state.description)).join(" · ")}</small>
   <div class="grids">${keywords.map((k) => `<article><h3>${text(k.keyword)}</h3>${grid(data, k.keywordId)}</article>`).join("")}</div></body></html>`;
   return { title, summary, html };
 }

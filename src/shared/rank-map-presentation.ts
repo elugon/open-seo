@@ -1,6 +1,7 @@
 import {
   LOCAL_RANK_DEPTH,
   localPointState,
+  localPointLabel,
   type RankedPoint,
 } from "./local-seo";
 import type { compareLocalScans } from "./local-comparisons";
@@ -78,25 +79,49 @@ export function coverageMarker(value: number | null) {
 
 export const RANK_STATES = {
   outside: { ...outside, label: "20+", description: "Fuera del top 20" },
-  short: { ...unknown, label: "?", description: "Pocos resultados" },
-  pending: { ...unknown, label: "…", description: "Pendiente" },
+  short: {
+    ...unknown,
+    label: "0/N",
+    description: "Ficha ausente entre N resultados",
+  },
+  empty: {
+    fill: "#20252d",
+    ink: light,
+    label: "S/R",
+    description: "Sin resultados",
+  },
+  pending: { fill: "#e2e8f0", ink: dark, label: "…", description: "Pendiente" },
   failed: {
     fill: "#6b21a8",
     ink: light,
     label: "!",
     description: "Error de búsqueda",
   },
-  missing: { ...unknown, label: "–", description: "Sin posición" },
+  missing: { ...unknown, label: "–", description: "Sin datos suficientes" },
 };
+
+export function rankLegendStates(points: RankedPoint[]) {
+  const states = new Set<string>(points.map(localPointState));
+  return Object.entries(RANK_STATES).flatMap(([key, marker]) =>
+    states.has(key) ? [marker] : [],
+  );
+}
 
 export function rankMarker(point: RankedPoint) {
   const state = localPointState(point);
-  if (state !== "ranked") return RANK_STATES[state];
+  const description = localPointLabel(point);
+  if (state === "ranked")
+    return {
+      fill: rankFill(point.rank),
+      ink: rankInk(point.rank),
+      label: String(point.rank),
+      description: description.replace("#", "Posición "),
+    };
+  const marker = RANK_STATES[state];
   return {
-    fill: rankFill(point.rank),
-    ink: rankInk(point.rank),
-    label: String(point.rank),
-    description: "Posición " + point.rank,
+    ...marker,
+    label: state === "short" ? `0/${point.resultsCount}` : marker.label,
+    description,
   };
 }
 

@@ -1,3 +1,4 @@
+import { searchBreakdown } from "@/shared/local-summary";
 import { CoverageMap } from "./LocalCoverageMap";
 import { useQuery } from "@tanstack/react-query";
 import { FileText } from "lucide-react";
@@ -88,6 +89,7 @@ export function LocalSummary({
     );
   const { check, summary, profile, comparison, provisional, nextCheckAt } =
     snapshot;
+  const breakdown = searchBreakdown(summary);
   return (
     <div className="space-y-4 text-sm">
       <div className="flex flex-wrap items-center gap-2">
@@ -183,27 +185,32 @@ export function LocalSummary({
           </div>
         ))}
       </dl>
-      {(summary.missing > 0 || summary.short > 0) && (
-        <p className="text-muted-foreground">
-          {summary.found === 0 && (
-            <strong className="text-foreground">
-              La ficha no apareció en las búsquedas completadas.{" "}
-            </strong>
-          )}
-          {summary.missing > 0 && (
-            <>
-              Fuera del top 20 en {summary.missing}{" "}
-              {summary.missing === 1 ? "búsqueda" : "búsquedas"}.{" "}
-            </>
-          )}
-          {summary.short > 0 && (
-            <>
-              Google mostró menos de 20 resultados sin incluir la ficha en{" "}
-              {summary.short} {summary.short === 1 ? "búsqueda" : "búsquedas"}.
-            </>
-          )}
+      <details className="rounded-xl border border-border px-4 py-3">
+        <summary className="cursor-pointer font-medium">
+          Detalle de las búsquedas{" "}
+          <span className="font-normal text-muted-foreground">
+            {" "}
+            · {summary.completed} de {summary.total} completadas · Cobertura
+            técnica {localPercent(breakdown.coverage)}
+          </span>
+        </summary>
+        <dl className="mt-3 grid gap-x-8 sm:grid-cols-2">
+          {breakdown.rows.map(([label, count]) => (
+            <div
+              key={label}
+              className="flex justify-between gap-3 border-t border-border py-2"
+            >
+              <dt className="text-muted-foreground">{label}</dt>
+              <dd className="font-semibold tabular-nums">{count}</dd>
+            </div>
+          ))}
+        </dl>
+        <p className="mt-2 text-xs text-muted-foreground">
+          Cada búsqueda corresponde a una palabra clave en un punto. Las
+          búsquedas sin resultados cuentan como completadas. Las pendientes y
+          fallidas se excluyen del cálculo de visibilidad.
         </p>
-      )}
+      </details>
       {!!snapshot.points.length && (
         <CoverageMap
           key={check.id}

@@ -82,6 +82,11 @@
     0 0 0 1px #0f172a40,
     0 2px 6px #0005;
 }
+.leaflet-tooltip.local-point-tip {
+  max-width: min(165px, 42vw);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .local-rank-marker .compact {
   font-size: 12px;
 }

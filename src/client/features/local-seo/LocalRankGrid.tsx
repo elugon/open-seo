@@ -24,7 +24,7 @@ import {
   RANK_BANDS,
   RANK_STATES,
   VARIATION_STATES,
-  rankMarker,
+  rankLegendStates,
   type LocalRankChange,
   variationMarker,
   coverageMarker,
@@ -76,9 +76,7 @@ function GridLegend({
     ? Object.values(VARIATION_STATES)
     : coverage
       ? []
-      : Object.values(RANK_STATES).filter((state) =>
-          points.some((point) => rankMarker(point) === state),
-        );
+      : rankLegendStates(points);
   const bands = variation ? [] : coverage ? COVERAGE_BANDS : RANK_BANDS;
   const items = [
     ...bands,
@@ -343,7 +341,11 @@ export function RankingMap({
           />
         ) : mobile ? (
           <Sheet open={open} onOpenChange={setOpen}>
-            <Button variant="outline" onClick={() => setOpen(true)}>
+            <Button
+              className="h-auto min-h-10 min-w-0 whitespace-normal"
+              variant="outline"
+              onClick={() => setOpen(true)}
+            >
               Ver punto seleccionado · {localPointLabel(point)}
             </Button>
             <SheetContent

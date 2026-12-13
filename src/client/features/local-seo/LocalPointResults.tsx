@@ -42,6 +42,14 @@ export function LocalPointResults({
         </CardTitle>
         <p className="text-xs text-muted-foreground">
           {searchedFrom(point, center, unit)}
+          {point.status === LocalPointStatus.Completed &&
+            " · Búsqueda completada"}
+          {point.resultsCount != null &&
+            results.length > 0 &&
+            results.length < point.resultsCount &&
+            (results.length === 1
+              ? " · 1 negocio único"
+              : ` · ${results.length} negocios únicos`)}
         </p>
         {point.change && (
           <p className="text-xs">
@@ -62,14 +70,20 @@ export function LocalPointResults({
             description={
               point.status === LocalPointStatus.Pending
                 ? "La medición se actualizará al recibir los resultados."
-                : "No hay datos de este punto. Los demás siguen disponibles."
+                : "Este punto se excluye del cálculo de visibilidad. Los demás siguen disponibles."
             }
           />
         ) : results.length === 0 ? (
           <EmptyState
             variant="plain"
-            title="Sin fichas"
-            description="Google Maps no devolvió negocios para esta ubicación."
+            title={
+              point.resultsCount === 0 ? "Sin fichas" : "Detalle no disponible"
+            }
+            description={
+              point.resultsCount === 0
+                ? "Google Maps no devolvió negocios para esta ubicación."
+                : "No se conserva la lista de negocios para este punto."
+            }
           />
         ) : (
           <Table>

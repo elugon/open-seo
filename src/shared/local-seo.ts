@@ -116,21 +116,35 @@ export function localPointState(point: RankedPoint) {
   if (point.status === LocalPointStatus.Failed) return "failed";
   if (point.rank != null) return "ranked";
   // Older reports did not record result counts.
-  if (point.resultsCount == null) return "missing";
+  if (
+    point.resultsCount == null ||
+    !Number.isSafeInteger(point.resultsCount) ||
+    point.resultsCount < 0
+  )
+    return "missing";
+  if (point.resultsCount === 0) return "empty";
   return point.resultsCount >= LOCAL_RANK_DEPTH ? "outside" : "short";
 }
 
 export function localPointLabel(point: RankedPoint) {
+  const count = point.resultsCount;
+  const results = count === 1 ? "1 resultado" : `${count} resultados`;
   switch (localPointState(point)) {
     case "pending":
       return "Pendiente";
     case "failed":
       return "Error de búsqueda";
     case "ranked":
-      return `#${point.rank}`;
+      return count == null ? `#${point.rank}` : `#${point.rank} · ${results}`;
     case "outside":
-      return "Fuera de los primeros 20";
-    default:
-      return `Sin aparición · ${point.resultsCount ?? 0} resultados`;
+      return `Fuera del top ${LOCAL_RANK_DEPTH} · ${results}`;
+    case "short":
+      return count === 1
+        ? "Ficha ausente en el único resultado"
+        : `Ficha ausente entre ${results}`;
+    case "empty":
+      return "Sin resultados";
+    case "missing":
+      return "Sin datos suficientes";
   }
 }
