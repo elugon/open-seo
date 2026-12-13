@@ -1,4 +1,9 @@
-import { LOCAL_RANK_DEPTH, LocalPointStatus } from "./local-seo";
+import {
+  LOCAL_RANK_DEPTH,
+  localPointState,
+  localPointLabel,
+  type RankedPoint,
+} from "./local-seo";
 import type { compareLocalScans } from "./local-comparisons";
 
 const light = "#ffffff";
@@ -74,37 +79,50 @@ export function coverageMarker(value: number | null) {
 
 export const RANK_STATES = {
   outside: { ...outside, label: "20+", description: "Fuera del top 20" },
-  short: { ...unknown, label: "?", description: "Pocos resultados" },
-  pending: { ...unknown, label: "…", description: "Pendiente" },
+  short: {
+    ...unknown,
+    label: "0/N",
+    description: "Ficha ausente entre N resultados",
+  },
+  empty: {
+    fill: "#20252d",
+    ink: light,
+    label: "S/R",
+    description: "Sin resultados",
+  },
+  pending: { fill: "#e2e8f0", ink: dark, label: "…", description: "Pendiente" },
   failed: {
     fill: "#6b21a8",
     ink: light,
     label: "!",
     description: "Error de búsqueda",
   },
-  missing: { ...unknown, label: "–", description: "Sin posición" },
+  missing: { ...unknown, label: "–", description: "Sin datos suficientes" },
 };
 
-export function rankMarker(point: {
-  status?: string;
-  rank: number | null;
-  resultsCount?: number | null;
-}) {
-  if (point.status === LocalPointStatus.Pending) return RANK_STATES.pending;
-  if (point.status === LocalPointStatus.Failed) return RANK_STATES.failed;
-  if (point.rank != null) {
+export function rankLegendStates(points: RankedPoint[]) {
+  const states = new Set<string>(points.map(localPointState));
+  return Object.entries(RANK_STATES).flatMap(([key, marker]) =>
+    states.has(key) ? [marker] : [],
+  );
+}
+
+export function rankMarker(point: RankedPoint) {
+  const state = localPointState(point);
+  const description = localPointLabel(point);
+  if (state === "ranked")
     return {
       fill: rankFill(point.rank),
       ink: rankInk(point.rank),
       label: String(point.rank),
-      description: "Posición " + point.rank,
+      description: description.replace("#", "Posición "),
     };
-  }
-  // Old reports did not record result counts. Don't infer a full top 20.
-  if (point.resultsCount == null) return RANK_STATES.missing;
-  return point.resultsCount >= LOCAL_RANK_DEPTH
-    ? RANK_STATES.outside
-    : RANK_STATES.short;
+  const marker = RANK_STATES[state];
+  return {
+    ...marker,
+    label: state === "short" ? `0/${point.resultsCount}` : marker.label,
+    description,
+  };
 }
 
 export type LocalRankChange = NonNullable<

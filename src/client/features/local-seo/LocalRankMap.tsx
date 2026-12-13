@@ -12,7 +12,7 @@ import {
   type LatLngBoundsExpression,
   type Map as LeafletMap,
 } from "leaflet";
-import { MapContainer, Marker, useMap } from "react-leaflet";
+import { MapContainer, Marker, Tooltip, useMap } from "react-leaflet";
 import { DistanceUnit } from "@/shared/distance-unit";
 import { useGoogleBasemap } from "@/shared/open-map-origin";
 import { useDistanceUnit } from "./useDistanceUnit";
@@ -55,7 +55,7 @@ class PointIcon extends DivIcon {
   override createIcon(oldIcon?: HTMLElement) {
     const element = super.createIcon(oldIcon);
     if (this.options.html instanceof HTMLElement) {
-      element.setAttribute("aria-label", this.options.html.title);
+      element.setAttribute("aria-label", this.options.html.dataset.label ?? "");
       element.setAttribute(
         "aria-pressed",
         String(element.classList.contains("selected")),
@@ -215,12 +215,13 @@ export default function LocalRankMap({
         badge.style.backgroundColor = pin.fill;
         badge.style.color = pin.ink;
         badge.textContent = pin.label;
-        badge.title = title;
+        badge.dataset.label = title;
+        if (mode !== "position") badge.title = title;
         if (pin.label.length >= 3) badge.className = "compact";
         const size = mode === "coverage" ? 40 : 36;
         return (
           <Marker
-            key={point.id}
+            key={mode + point.id}
             position={[point.latitude, point.longitude]}
             interactive={!preview}
             keyboard={!preview}
@@ -247,7 +248,17 @@ export default function LocalRankMap({
                 }
               },
             }}
-          />
+          >
+            {mode === "position" && (
+              <Tooltip
+                direction="auto"
+                offset={[0, 0]}
+                className="local-point-tip"
+              >
+                {pin.description}
+              </Tooltip>
+            )}
+          </Marker>
         );
       })}
     </MapContainer>

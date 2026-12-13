@@ -105,17 +105,46 @@ export function localPointOffsetKm(
   return { north: Number(north.toFixed(2)), east: Number(east.toFixed(2)) };
 }
 
-type RankedPoint = {
-  status: LocalPointStatus;
+export type RankedPoint = {
+  status?: string;
   rank: number | null;
-  resultsCount: number | null;
+  resultsCount?: number | null;
 };
 
+export function localPointState(point: RankedPoint) {
+  if (point.status === LocalPointStatus.Pending) return "pending";
+  if (point.status === LocalPointStatus.Failed) return "failed";
+  if (point.rank != null) return "ranked";
+  // Older reports did not record result counts.
+  if (
+    point.resultsCount == null ||
+    !Number.isSafeInteger(point.resultsCount) ||
+    point.resultsCount < 0
+  )
+    return "missing";
+  if (point.resultsCount === 0) return "empty";
+  return point.resultsCount >= LOCAL_RANK_DEPTH ? "outside" : "short";
+}
+
 export function localPointLabel(point: RankedPoint) {
-  if (point.status === LocalPointStatus.Pending) return "Pendiente";
-  if (point.status === LocalPointStatus.Failed) return "Error de búsqueda";
-  if (point.rank != null) return `#${point.rank}`;
-  return (point.resultsCount ?? 0) >= LOCAL_RANK_DEPTH
-    ? "Fuera de los primeros 20"
-    : `Sin aparición · ${point.resultsCount ?? 0} resultados`;
+  const count = point.resultsCount;
+  const results = count === 1 ? "1 resultado" : `${count} resultados`;
+  switch (localPointState(point)) {
+    case "pending":
+      return "Pendiente";
+    case "failed":
+      return "Error de búsqueda";
+    case "ranked":
+      return count == null ? `#${point.rank}` : `#${point.rank} · ${results}`;
+    case "outside":
+      return `Fuera del top ${LOCAL_RANK_DEPTH} · ${results}`;
+    case "short":
+      return count === 1
+        ? "Ficha ausente en el único resultado"
+        : `Ficha ausente entre ${results}`;
+    case "empty":
+      return "Sin resultados";
+    case "missing":
+      return "Sin datos suficientes";
+  }
 }

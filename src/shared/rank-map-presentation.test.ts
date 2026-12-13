@@ -6,6 +6,7 @@ import {
   VARIATION_STATES,
   coverageMarker,
   rankMarker,
+  rankLegendStates,
   variationMarker,
 } from "./rank-map-presentation";
 
@@ -45,7 +46,31 @@ describe("Local SEO map presentation", () => {
 
   it("distinguishes confirmed absence from short lists, legacy reports and errors", () => {
     expect(rankMarker({ rank: null, resultsCount: 20 }).label).toBe("20+");
-    expect(rankMarker({ rank: null, resultsCount: 19 }).label).toBe("?");
+    const points = [0, 1, 8, 17, 19, 20, 21].map((resultsCount) => ({
+      rank: null,
+      resultsCount,
+    }));
+    expect(points.map((point) => rankMarker(point).label)).toEqual([
+      "S/R",
+      "0/1",
+      "0/8",
+      "0/17",
+      "0/19",
+      "20+",
+      "20+",
+    ]);
+    expect(rankLegendStates(points).map((state) => state.label)).toEqual([
+      "20+",
+      "0/N",
+      "S/R",
+    ]);
+    expect(rankMarker(points[1]).description).toBe(
+      "Ficha ausente en el único resultado",
+    );
+    expect(rankMarker({ rank: 2, resultsCount: 3 }).label).toBe("2");
+    expect(
+      rankMarker({ rank: 1, status: "failed", resultsCount: 0 }).label,
+    ).toBe("!");
     expect(rankMarker({ rank: null }).label).toBe("–");
     expect(rankMarker({ rank: null, status: "pending" }).label).toBe("…");
     expect(rankMarker({ rank: null, status: "failed" }).label).toBe("!");

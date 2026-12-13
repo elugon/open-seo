@@ -149,15 +149,20 @@ test("public sharing checks the token and untrusted report scripts stay blocked"
   // point should contribute to the mean of the two measurements.
   const pins = frame.locator(".osw-pin");
   const center = frame.locator(".osw-pin.home");
+  const legend = frame.locator(".osw-legend");
   await expect(pins).toHaveCount(25);
   await expect(center).toHaveText("6");
+  await expect(pins.filter({ hasText: "–" })).toHaveCount(1);
+  await expect(legend).toContainText("Sin posición media");
   const keyword = frame.getByRole("combobox", { name: "Palabras clave" });
   await keyword.selectOption("asesor fiscal terrassa");
   await expect(pins).toHaveCount(9);
   await expect(center).toHaveText("5");
+  await expect(legend).not.toContainText("Sin posición media");
   await keyword.selectOption("gestoría terrassa");
   await expect(pins).toHaveCount(25);
   await expect(center).toHaveText("7");
+  await expect(legend).toContainText("Sin datos suficientes");
   await expect(page.locator("iframe")).not.toHaveAttribute(
     "sandbox",
     /allow-same-origin/,
@@ -261,11 +266,23 @@ test("mobile fullscreen permits opening and closing an individual result", async
   await page
     .getByRole("button", { name: "Pantalla completa", exact: true })
     .click();
-  await page.locator(".local-rank-marker").nth(7).click();
+  await page.locator(".local-rank-marker").filter({ hasText: "0/11" }).click();
   const panel = page.getByRole("dialog", { name: "Resultados por ubicación" });
   await expect(panel).toBeVisible();
   await panel.getByRole("button", { name: "Cerrar", exact: true }).click();
   await expect(panel).toBeHidden();
+  await page.keyboard.press("Escape");
+  const button = page.getByRole("button", {
+    name: /Ver punto seleccionado · Ficha ausente/,
+  });
+  await expect(button).toBeVisible();
+  expect(
+    await button.evaluate(
+      (el) =>
+        el.scrollWidth <= el.clientWidth &&
+        el.getBoundingClientRect().right <= window.innerWidth,
+    ),
+  ).toBe(true);
 });
 
 for (const deviceScaleFactor of [1, 2]) {
@@ -358,8 +375,19 @@ test("private report preserves selected measurement, excludes internal activity 
     .getByRole("combobox", { name: "Palabras clave" })
     .selectOption("asesor fiscal terrassa");
   await expect(pins.first()).toHaveText(/^\d+$/);
+  await expect(pins.filter({ hasText: "0/11" })).toHaveCount(1);
+  await expect(pins.filter({ hasText: "S/R" })).toHaveCount(1);
   await page.goto(href);
   await expect(page.locator("figure svg").first()).toBeVisible();
+  await expect(page.locator(".grids svg").first()).toContainText("0/11");
+  await expect(page.locator(".grids svg").first()).toContainText("S/R");
   await expect(page.locator("body")).not.toContainText("Nota interna");
+  if (process.env.LOCAL_SEO_VISUAL_DIR) {
+    await page.pdf({
+      path: `${process.env.LOCAL_SEO_VISUAL_DIR}/informe.pdf`,
+      format: "A4",
+      printBackground: true,
+    });
+  }
   await expect(page.locator("canvas")).toHaveCount(0);
 });

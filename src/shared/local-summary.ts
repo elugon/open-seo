@@ -11,7 +11,7 @@ import {
 } from "./local-comparisons";
 import { localKeywordFlags } from "./local-keyword-metrics";
 import {
-  LOCAL_RANK_DEPTH,
+  localPointState,
   LocalPointStatus,
   LocalScanStatus,
   type LocalGridPoint,
@@ -36,22 +36,37 @@ type Leader = Office & { pointId: string; title: string; rank: number };
 
 function summarize(rows: Row[]) {
   const summary = summarizeLocalPoints(rows, 2);
-  const short = rows.filter(
-    (p) =>
-      p.status === LocalPointStatus.Completed &&
-      p.rank === null &&
-      (p.resultsCount ?? 0) < LOCAL_RANK_DEPTH,
-  ).length;
-  const failed = rows.filter(
-    (p) => p.status === LocalPointStatus.Failed,
-  ).length;
-  return {
-    ...summary,
-    short,
-    missing: summary.completed - summary.found - short,
-    failed,
-    pending: summary.total - summary.completed - failed,
+  const counts = {
+    short: 0,
+    empty: 0,
+    unknown: 0,
+    missing: 0,
+    failed: 0,
+    pending: 0,
   };
+  for (const point of rows) {
+    const state = localPointState(point);
+    if (state === "outside") counts.missing++;
+    else if (state === "missing") counts.unknown++;
+    else if (state !== "ranked") counts[state]++;
+  }
+  return { ...summary, ...counts };
+}
+
+export function searchBreakdown(s: ReturnType<typeof summarize>) {
+  const coverage = localCoveragePercent(s.completed, s.total, 2);
+  const rows: [string, number][] = [
+    ["Previstas", s.total],
+    ["Completadas", s.completed],
+    ["Ficha encontrada", s.found],
+    ["Fuera del top 20", s.missing],
+    ["Ficha ausente en listas de 1 a 19 resultados", s.short],
+    ["Sin resultados", s.empty],
+    ["Errores de búsqueda", s.failed],
+  ];
+  if (s.pending) rows.push(["Pendientes", s.pending]);
+  if (s.unknown) rows.push(["Sin datos suficientes", s.unknown]);
+  return { coverage, rows };
 }
 
 export function localSummaryCoverage(
