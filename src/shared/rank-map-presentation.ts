@@ -1,4 +1,8 @@
-import { LOCAL_RANK_DEPTH, LocalPointStatus } from "./local-seo";
+import {
+  LOCAL_RANK_DEPTH,
+  localPointState,
+  type RankedPoint,
+} from "./local-seo";
 import type { compareLocalScans } from "./local-comparisons";
 
 const light = "#ffffff";
@@ -85,26 +89,15 @@ export const RANK_STATES = {
   missing: { ...unknown, label: "–", description: "Sin posición" },
 };
 
-export function rankMarker(point: {
-  status?: string;
-  rank: number | null;
-  resultsCount?: number | null;
-}) {
-  if (point.status === LocalPointStatus.Pending) return RANK_STATES.pending;
-  if (point.status === LocalPointStatus.Failed) return RANK_STATES.failed;
-  if (point.rank != null) {
-    return {
-      fill: rankFill(point.rank),
-      ink: rankInk(point.rank),
-      label: String(point.rank),
-      description: "Posición " + point.rank,
-    };
-  }
-  // Old reports did not record result counts. Don't infer a full top 20.
-  if (point.resultsCount == null) return RANK_STATES.missing;
-  return point.resultsCount >= LOCAL_RANK_DEPTH
-    ? RANK_STATES.outside
-    : RANK_STATES.short;
+export function rankMarker(point: RankedPoint) {
+  const state = localPointState(point);
+  if (state !== "ranked") return RANK_STATES[state];
+  return {
+    fill: rankFill(point.rank),
+    ink: rankInk(point.rank),
+    label: String(point.rank),
+    description: "Posición " + point.rank,
+  };
 }
 
 export type LocalRankChange = NonNullable<

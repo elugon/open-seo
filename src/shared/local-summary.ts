@@ -11,7 +11,7 @@ import {
 } from "./local-comparisons";
 import { localKeywordFlags } from "./local-keyword-metrics";
 import {
-  LOCAL_RANK_DEPTH,
+  localPointState,
   LocalPointStatus,
   LocalScanStatus,
   type LocalGridPoint,
@@ -36,15 +36,11 @@ type Leader = Office & { pointId: string; title: string; rank: number };
 
 function summarize(rows: Row[]) {
   const summary = summarizeLocalPoints(rows, 2);
-  const short = rows.filter(
-    (p) =>
-      p.status === LocalPointStatus.Completed &&
-      p.rank === null &&
-      (p.resultsCount ?? 0) < LOCAL_RANK_DEPTH,
+  const states = rows.map(localPointState);
+  const short = states.filter(
+    (state) => state === "short" || state === "missing",
   ).length;
-  const failed = rows.filter(
-    (p) => p.status === LocalPointStatus.Failed,
-  ).length;
+  const failed = states.filter((state) => state === "failed").length;
   return {
     ...summary,
     short,
