@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { sortBy } from "remeda";
 import { Line, LineChart, ReferenceLine } from "recharts";
 import {
@@ -18,7 +19,8 @@ import {
   TableHeader,
   TableRow,
 } from "@/client/components/ui/table";
-import { EmptyState } from "@/client/components/EmptyState";
+import { Button } from "@/client/components/ui/button";
+import { VARIATION_STATES } from "@/shared/rank-map-presentation";
 import { localPointLabel, LocalScanStatus } from "@/shared/local-seo";
 import {
   localScheduleDate,
@@ -30,7 +32,8 @@ import {
   sameLocalArea,
   summarizeLocalPoints,
 } from "@/shared/local-comparisons";
-import { LocalRankGrid } from "./LocalRankGrid";
+import { LocalBaseline } from "./LocalBaseline";
+import { LocalRankGrid, withLocalChanges } from "./LocalRankGrid";
 import { useLocalActivity } from "./LocalActivity";
 import {
   localDate,
@@ -41,15 +44,6 @@ import {
 } from "./localDisplay";
 
 const timeZone = "Europe/Madrid";
-
-const changeLabels = {
-  improved: "Mejora",
-  declined: "Retroceso",
-  unchanged: "Sin cambio",
-  appeared: "Aparece",
-  disappeared: "Deja de aparecer",
-  missing: "Sin presencia",
-};
 
 export function LocalEvolution({
   projectId,
@@ -66,8 +60,12 @@ export function LocalEvolution({
   pointId?: string;
   onPoint: (id: string) => void;
 }) {
+  const [variation, setVariation] = useState(false);
   const comparison = previous && compareLocalScans(previous, current);
   const selected = current.points.find((p) => p.id === pointId);
+  const selectedPair = comparison?.pairs.find(
+    ({ after }) => after.id === pointId,
+  );
   const linked = previous?.points.find(
     (p) => p.row === selected?.row && p.col === selected.col,
   );
@@ -109,7 +107,7 @@ export function LocalEvolution({
     });
   }
   const firstDay = localScheduleDate(
-    previous?.scan.createdAt ?? current.scan.createdAt,
+    new Date(timeline[0].timestamp).toISOString(),
     timeZone,
   );
   const lastDay = localScheduleDate(current.scan.createdAt, timeZone);
@@ -124,15 +122,15 @@ export function LocalEvolution({
   return (
     <>
       {!previous ? (
-        <EmptyState
-          title="Selecciona una fecha anterior"
-          description="Se necesitan dos mediciones de la misma palabra clave para comparar."
-        />
+        <LocalBaseline projectId={projectId} current={current} />
       ) : !comparison ? (
-        <p role="status" className="rounded-lg border border-border p-3">
-          Estas fechas no son comparables. La configuración de búsqueda cambió o
-          no se guardó con la medición original.
-        </p>
+        <>
+          <p role="status" className="rounded-lg border border-border p-3">
+            Estas fechas no son comparables. La configuración de búsqueda cambió
+            o no se guardó con la medición original.
+          </p>
+          <LocalBaseline projectId={projectId} current={current} />
+        </>
       ) : !comparison.pairs.length ? (
         <p role="status">No hay puntos medidos en ambas fechas.</p>
       ) : (
@@ -149,39 +147,86 @@ export function LocalEvolution({
             <p className="text-sm text-muted-foreground">
               {comparison.pairs.length} puntos comunes de{" "}
               {current.points.length} · {comparison.improved} mejoran ·{" "}
-              {comparison.declined} retroceden
+              {comparison.declined} retroceden · {comparison.appeared}{" "}
+              apariciones · {comparison.disappeared} desapariciones
             </p>
           </header>
-          <div className="grid gap-3 lg:grid-cols-2">
-            <div className="h-[28rem] min-w-0">
+          <div
+            role="group"
+            aria-label="Vista de evolución"
+            className="flex flex-wrap gap-2"
+          >
+            <Button
+              size="sm"
+              variant={!variation ? "default" : "outline"}
+              aria-pressed={!variation}
+              onClick={() => setVariation(false)}
+            >
+              Antes y después
+            </Button>
+            <Button
+              size="sm"
+              variant={variation ? "default" : "outline"}
+              aria-pressed={variation}
+              onClick={() => setVariation(true)}
+            >
+              Variación
+            </Button>
+          </div>
+          {variation ? (
+            <div className="h-[32rem] min-w-0">
               <LocalRankGrid
                 projectId={projectId}
-                points={previous.points}
-                label={localDate(previous.scan.createdAt)}
-                selectedPointId={linked?.id}
-                onSelect={(id) => {
-                  const point = previous.points.find((p) => p.id === id);
-                  const next = current.points.find(
-                    (p) => p.row === point?.row && p.col === point.col,
-                  );
-                  if (next) onPoint(next.id);
-                }}
+                points={withLocalChanges(current.points, comparison.pairs)}
                 preview={false}
-                syncGroup={current.scan.id}
-              />
-            </div>
-            <div className="h-[28rem] min-w-0">
-              <LocalRankGrid
-                projectId={projectId}
-                points={current.points}
-                label={localDate(current.scan.createdAt)}
+                variation
                 selectedPointId={pointId}
                 onSelect={onPoint}
-                preview={false}
-                syncGroup={current.scan.id}
+                label="Variación por punto"
               />
             </div>
-          </div>
+          ) : (
+            <div className="grid gap-3 lg:grid-cols-2">
+              <div className="h-[28rem] min-w-0">
+                <LocalRankGrid
+                  projectId={projectId}
+                  points={previous.points}
+                  label={"Antes · " + localDate(previous.scan.createdAt)}
+                  selectedPointId={linked?.id}
+                  onSelect={(id) => {
+                    const point = previous.points.find((p) => p.id === id);
+                    const next = current.points.find(
+                      (p) => p.row === point?.row && p.col === point.col,
+                    );
+                    if (next) onPoint(next.id);
+                  }}
+                  preview={false}
+                  syncGroup={current.scan.id}
+                />
+              </div>
+              <div className="h-[28rem] min-w-0">
+                <LocalRankGrid
+                  projectId={projectId}
+                  points={current.points}
+                  label={"Después · " + localDate(current.scan.createdAt)}
+                  selectedPointId={pointId}
+                  onSelect={onPoint}
+                  preview={false}
+                  syncGroup={current.scan.id}
+                />
+              </div>
+            </div>
+          )}
+          {selected && (
+            <p aria-live="polite" className="text-sm tabular-nums">
+              Fila {selected.row + 1} · Columna {selected.col + 1} ·{" "}
+              {linked ? localPointLabel(linked) : "—"} →{" "}
+              {localPointLabel(selected)} ·{" "}
+              {selectedPair
+                ? VARIATION_STATES[selectedPair.change].description
+                : "Sin comparación"}
+            </p>
+          )}
           <details className="rounded-xl border border-border bg-card p-3">
             <summary className="cursor-pointer font-medium">
               Diferencias por punto
@@ -212,7 +257,9 @@ export function LocalEvolution({
                     </TableCell>
                     <TableCell>{localPointLabel(before)}</TableCell>
                     <TableCell>{localPointLabel(after)}</TableCell>
-                    <TableCell>{changeLabels[change]}</TableCell>
+                    <TableCell>
+                      {VARIATION_STATES[change].description}
+                    </TableCell>
                   </TableRow>
                 ))}
               </TableBody>
@@ -293,7 +340,9 @@ export function LocalEvolution({
           </ChartContainer>
           {milestones.length > 0 && (
             <div className="space-y-2 border-t pt-3">
-              <h4 className="font-medium">Actividad publicada entre fechas</h4>
+              <h4 className="font-medium">
+                Actividad publicada durante el periodo mostrado
+              </h4>
               {milestones.map((item) => (
                 <p key={item.id} className="text-sm wrap-anywhere">
                   <span className="text-muted-foreground">

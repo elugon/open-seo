@@ -33,7 +33,7 @@ function coverage(scans: Recent["scans"]) {
     counts.found += scan.found;
     counts.rankTotal += scan.rankTotal;
   }
-  return summarizeLocalRanks(counts);
+  return summarizeLocalRanks(counts, 2);
 }
 
 export async function listTrackers(projectId: string) {
@@ -66,6 +66,10 @@ export async function listTrackers(projectId: string) {
       reviews: profile?.reviews ?? null,
       lastCheckAt: latest?.createdAt ?? null,
       status: latest?.status ?? null,
+      visibilityPercent:
+        latest?.status === LocalScanStatus.Completed
+          ? now.visibilityPercent
+          : null,
       top3Percent:
         latest?.status === LocalScanStatus.Completed ? now.top3Percent : null,
       top3Delta:

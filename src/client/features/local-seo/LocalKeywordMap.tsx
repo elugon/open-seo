@@ -1,43 +1,22 @@
-import { useQuery } from "@tanstack/react-query";
-import { getLocalScan } from "@/serverFunctions/local-seo";
+import { useState } from "react";
+import { sameLocalArea } from "@/shared/local-comparisons";
+import { useKeywordSelection } from "./useKeywordSelection";
 import { Button } from "@/client/components/ui/button";
 import { EmptyState } from "@/client/components/EmptyState";
 import { SkeletonCard } from "@/client/components/SkeletonPresets";
-import {
-  isLocalScanActive,
-  localAreaLabel,
-  LocalScanStatus,
-} from "@/shared/local-seo";
+import { localAreaLabel, LocalScanStatus } from "@/shared/local-seo";
 import type { LocalSeoSearch } from "@/types/schemas/local-seo-search";
 import { RankingMap } from "./LocalRankGrid";
 import { LocalEvolution } from "./LocalEvolution";
 import { useDistanceUnit } from "./useDistanceUnit";
 import { LocalCompetitors } from "./LocalCompetitors";
-import { LocalKeywordsTable, latestKeywordScan } from "./LocalKeywordsTable";
+import { LocalKeywordsTable } from "./LocalKeywordsTable";
 import {
   localDate,
   localStatusLabel,
   type LocalTrackerData,
   type LocalScanData,
 } from "./localDisplay";
-
-function useLocalScan(
-  projectId: string,
-  trackerId: string,
-  scanId: string | undefined,
-) {
-  return useQuery({
-    queryKey: ["localSeo", projectId, "scan", trackerId, scanId],
-    queryFn: () =>
-      getLocalScan({ data: { projectId, trackerId, scanId: scanId! } }),
-    enabled: !!scanId,
-    retry: false,
-    refetchInterval: (state) =>
-      state.state.data && isLocalScanActive(state.state.data.scan.status)
-        ? 4000
-        : false,
-  });
-}
 
 function DatePicker({
   label,
@@ -89,74 +68,12 @@ type MapProps = {
   loadingMore: boolean;
   loadMore: () => void;
 };
-function useSelection({ projectId, data, search }: MapProps) {
-  const { tracker, keywords, archivedKeywords, scans } = data;
-
-  const choices = [...keywords, ...archivedKeywords];
-  const keyword = search.keyword
-    ? choices.find((k) => k.id === search.keyword)
-    : choices[0];
-  const history = search.view === "history";
-  const rivals = search.view === "competitors";
-  const dates = scans.filter((scan) => scan.keywordId === keyword?.id);
-  const selectedId =
-    search.scan ?? (keyword && latestKeywordScan(dates, keyword.id)?.id);
-  const current = useLocalScan(projectId, tracker.id, selectedId);
-  const selected = current.data;
-  const earlier = dates.filter(
-    (scan) =>
-      scan.id !== selectedId &&
-      selected &&
-      scan.createdAt < selected.scan.createdAt &&
-      !isLocalScanActive(scan.status),
-  );
-  const previousId =
-    search.compare ?? earlier.find((scan) => scan.summary?.completed)?.id;
-  const previous = useLocalScan(
-    projectId,
-    tracker.id,
-    history || rivals ? previousId : undefined,
-  );
-  const previousData = previous.data;
-  const failed = [current, previous].filter((query) => query.isError);
-  const invalid =
-    !!(search.keyword && !keyword) ||
-    failed.length > 0 ||
-    (selected && selected.scan.keywordId !== keyword?.id) ||
-    ((history || rivals) &&
-      previousData &&
-      (previousData.scan.keywordId !== keyword?.id ||
-        (!selected && !current.isPending) ||
-        (selected && previousData.scan.createdAt >= selected.scan.createdAt)));
-
-  const loading =
-    (selectedId && current.isPending) ||
-    ((history || rivals) && previousId && previous.isPending);
-  return {
-    tracker,
-    choices,
-    keyword,
-    history,
-    rivals,
-    dates,
-    selectedId,
-    selected,
-    earlier,
-    previousId,
-    previousData,
-    failed,
-    canReset: !!(search.keyword || search.scan || search.compare),
-    invalid,
-    loading,
-  };
-}
-
 function SelectionError({
   failed,
   canReset,
   onReset,
 }: {
-  failed: ReturnType<typeof useLocalScan>[];
+  failed: ReturnType<typeof useKeywordSelection>["failed"];
   canReset: boolean;
   onReset: () => void;
 }) {
@@ -194,6 +111,64 @@ function SelectionError({
 
 export function LocalKeywordMap(props: MapProps) {
   const {
+    data,
+    search,
+    onManage,
+    onSearchChange,
+    hasMore,
+    loadingMore,
+    loadMore,
+  } = props;
+  const [includeArchived, setIncludeArchived] = useState(false);
+  const selection = useKeywordSelection(props, includeArchived);
+  const { keywords, linkedArchive, showArchived } = selection;
+  const visible = { ...data, keywords };
+  const keywordsView = search.view === "keywords";
+  const tableOnly =
+    keywordsView ||
+    (!visible.keywords.length && !search.scan && !search.keyword);
+  return (
+    <>
+      {data.archivedKeywords.length > 0 && (
+        <label className="flex items-center gap-2 text-sm text-muted-foreground">
+          <input
+            type="checkbox"
+            checked={showArchived}
+            onChange={(event) => {
+              setIncludeArchived(event.target.checked);
+              if (!event.target.checked && linkedArchive)
+                onSearchChange({ view: search.view });
+            }}
+          />
+          Mostrar archivadas ({data.archivedKeywords.length})
+        </label>
+      )}
+      {tableOnly ? (
+        <>
+          <LocalKeywordsTable
+            data={visible}
+            history={false}
+            selectedKeywordId={selection.keyword?.id}
+            onSelect={(keyword) => onSearchChange({ view: "map", keyword })}
+            onManage={onManage}
+          />
+          {hasMore && (
+            <Button variant="outline" pending={loadingMore} onClick={loadMore}>
+              Cargar fechas anteriores
+            </Button>
+          )}
+        </>
+      ) : (
+        <KeywordDetail {...props} data={visible} selection={selection} />
+      )}
+    </>
+  );
+}
+
+function KeywordDetail(
+  props: MapProps & { selection: ReturnType<typeof useKeywordSelection> },
+) {
+  const {
     projectId,
     data,
     search,
@@ -205,7 +180,6 @@ export function LocalKeywordMap(props: MapProps) {
   } = props;
   const {
     tracker,
-    choices,
     keyword,
     history,
     rivals,
@@ -215,11 +189,12 @@ export function LocalKeywordMap(props: MapProps) {
     earlier,
     previousId,
     previousData,
+    optionalError,
     failed,
     canReset,
     invalid,
     loading,
-  } = useSelection(props);
+  } = props.selection;
   const unit = useDistanceUnit();
   const onKeyword = (keywordId: string, scan?: string) =>
     onSearchChange({ view: search.view, keyword: keywordId, scan });
@@ -239,15 +214,16 @@ export function LocalKeywordMap(props: MapProps) {
     });
   const table = (
     <LocalKeywordsTable
-      data={history ? { ...data, keywords: choices } : data}
+      data={data}
       history={history}
       selectedKeywordId={keyword?.id}
       selectedScanId={selectedId}
-      onSelect={(id, scan) => onSearchChange({ keyword: id, scan })}
+      onSelect={(id, scan) =>
+        onSearchChange({ view: "map", keyword: id, scan })
+      }
       onManage={onManage}
     />
   );
-  if (!choices.length && !search.scan && !search.keyword) return table;
 
   return (
     <>
@@ -261,7 +237,7 @@ export function LocalKeywordMap(props: MapProps) {
               className="block h-10 w-full rounded-lg border border-input bg-background px-2 text-sm text-foreground"
             >
               {!keyword && <option value="">No disponible</option>}
-              {choices.map((k) => (
+              {data.keywords.map((k) => (
                 <option value={k.id} key={k.id}>
                   {k.keyword}
                   {k.archivedAt ? " · Archivada" : ""}
@@ -310,6 +286,18 @@ export function LocalKeywordMap(props: MapProps) {
             : `${selected.points.length} puntos · Configuración histórica no disponible`}
         </p>
       )}
+      {optionalError && !invalid && (
+        <p role="status" className="text-sm text-muted-foreground">
+          No se pudo cargar la medición anterior para comparar.
+          <Button
+            variant="link"
+            pending={optionalError.isFetching}
+            onClick={() => void optionalError.refetch()}
+          >
+            Reintentar
+          </Button>
+        </p>
+      )}
       {invalid ? (
         <SelectionError
           failed={failed}
@@ -350,18 +338,22 @@ export function LocalKeywordMap(props: MapProps) {
           key={selectedId ?? keyword?.id}
           projectId={projectId}
           tracker={tracker}
+          keyword={keyword?.keyword}
+          previous={
+            previousData &&
+            selected &&
+            sameLocalArea(previousData.config, selected.config)
+              ? previousData
+              : undefined
+          }
           current={selected}
           pointId={search.point}
           onPoint={onPoint}
         />
       )}
-      {!rivals && (
+      {history && (
         <section className="min-w-0 space-y-2">
-          <h3 className="font-medium">
-            {history
-              ? "Historial de posiciones medias"
-              : "Últimas posiciones por palabra clave"}
-          </h3>
+          <h3 className="font-medium">Historial de posiciones medias</h3>
           {table}
         </section>
       )}

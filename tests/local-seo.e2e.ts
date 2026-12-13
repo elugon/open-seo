@@ -1,40 +1,7 @@
 import { verifyMapAlignment } from "./local-seo-alignment";
-import { importPKCS8, SignJWT } from "jose";
-import { expect, test, type Page } from "@playwright/test";
-import {
-  projectId,
-  reportId,
-  shareToken,
-  terrassa,
-  valencia,
-} from "./local-seo-fixture";
-
-const offices = `/p/${projectId}/local-seo`;
-const openMap = "https://tiles.openfreemap.org";
-
-// Never attach the test Access token to requests for third-party cartography.
-async function signIn(
-  page: Page,
-  role: "owner" | "collaborator" | "viewer" | "unassigned",
-) {
-  const secret = process.env.LOCAL_SEO_TEST_KEY;
-  if (!secret) throw new Error("Missing ephemeral local SEO test key");
-  const token = await new SignJWT({ email: role + "@example.com" })
-    .setProtectedHeader({ alg: "RS256" })
-    .setSubject(role)
-    .setIssuer("https://local-seo.example.com")
-    .setAudience("local-seo")
-    .setExpirationTime("10m")
-    .sign(await importPKCS8(secret, "RS256"));
-  await page.route("http://localhost:3116/**", (route) =>
-    route.continue({
-      headers: {
-        ...route.request().headers(),
-        "cf-access-jwt-assertion": token,
-      },
-    }),
-  );
-}
+import { offices, openMap, signIn } from "./local-seo-browser";
+import { expect, test } from "@playwright/test";
+import { reportId, shareToken, terrassa, valencia } from "./local-seo-fixture";
 
 test("the implicit latest scan can be retried without changing the selected office or date", async ({
   page,
@@ -48,7 +15,7 @@ test("the implicit latest scan can be retried without changing the selected offi
     }
     return route.fallback();
   });
-  const url = `${offices}/${terrassa}`;
+  const url = `${offices}/${terrassa}?view=map`;
   await page.goto(url);
   await page.getByRole("button", { name: "Reintentar", exact: true }).click();
   await expect(page.locator(".local-rank-marker")).toHaveCount(25);
@@ -61,6 +28,22 @@ test("an owner can inspect both grids without leaking point or keyword selection
   await signIn(page, "owner");
   await page.goto(offices);
   await page.getByRole("link", { name: "Ver oficina Terrassa" }).click();
+  await expect(page.getByRole("tab", { name: "Resumen" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await page.getByRole("tab", { name: "Mapa", exact: true }).click();
+  await expect(page).toHaveURL(/view=map/);
+  await page.goBack();
+  await expect(page.getByRole("tab", { name: "Resumen" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await page.goForward();
+  await expect(page.getByRole("tab", { name: "Mapa" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
   const markers = page.locator(".local-rank-marker");
   await expect(markers).toHaveCount(25);
   await markers.first().click();
@@ -91,7 +74,7 @@ for (const role of ["collaborator", "viewer"] as const) {
     page,
   }) => {
     await signIn(page, role);
-    await page.goto(`${offices}/${terrassa}`);
+    await page.goto(`${offices}/${terrassa}?view=map`);
     await page.getByRole("tab", { name: "Actividad" }).click();
     await expect(
       page.getByText("Revisión de servicios de Terrassa"),
@@ -100,6 +83,10 @@ for (const role of ["collaborator", "viewer"] as const) {
     await expect(page.getByText("Nota interna de Terrassa")).toHaveCount(
       editor,
     );
+    if (editor)
+      await page
+        .getByRole("button", { name: "Configuración", exact: true })
+        .click();
     await expect(
       page.getByRole("button", { name: "Medir posiciones" }),
     ).toHaveCount(editor);
@@ -114,9 +101,12 @@ test("failed cartography preserves rankings without permitting blind relocation"
 }) => {
   await signIn(page, "owner");
   await page.route(openMap + "/**", (route) => route.abort());
-  await page.goto(`${offices}/${terrassa}`);
+  await page.goto(`${offices}/${terrassa}?view=map`);
   await expect(page.locator(".local-rank-map.local-map-failed")).toBeVisible();
   await expect(page.locator(".local-rank-marker")).toHaveCount(25);
+  await page
+    .getByRole("button", { name: "Configuración", exact: true })
+    .click();
   await page.getByRole("button", { name: "Área", exact: true }).click();
   await expect(
     page.getByRole("dialog").locator(".local-map-failed"),
@@ -149,6 +139,7 @@ test("public sharing checks the token and untrusted report scripts stay blocked"
     ).status(),
   ).toBe(404);
   await page.goto(publicURL);
+  await expect(page.getByRole("button", { name: "Compartir" })).toBeVisible();
   const frame = page.frameLocator("iframe");
   await expect(
     frame.getByRole("heading", { name: "TaxFactory · Terrassa" }),
@@ -189,7 +180,7 @@ test("live OpenFreeMap loads in the application and both report sandboxes", asyn
     expect(request.url()).not.toContain("tile.googleapis.com");
   });
   for (const id of [terrassa, valencia]) {
-    await page.goto(`${offices}/${id}`);
+    await page.goto(`${offices}/${id}?view=map`);
     await expect(
       page.locator(".local-rank-map.local-map-ready canvas"),
     ).toBeVisible();
@@ -230,6 +221,11 @@ test("history pagination preserves the initial measurement and linked points", a
   await expect(dates.locator("option")).toHaveCount(25);
   await expect(dates.locator("option:checked")).toHaveText(/20 feb 2026/);
   const maps = page.locator(".local-rank-map");
+  await page.getByRole("button", { name: "Variación", exact: true }).click();
+  await expect(maps).toHaveCount(1);
+  await page
+    .getByRole("button", { name: "Antes y después", exact: true })
+    .click();
   await expect(maps).toHaveCount(2);
   await maps.first().locator(".local-rank-marker").nth(7).click();
   for (const map of await maps.all()) {
@@ -243,7 +239,10 @@ test("an owner can enable, pause and resume a future schedule", async ({
   page,
 }) => {
   await signIn(page, "owner");
-  await page.goto(`${offices}/${terrassa}`);
+  await page.goto(`${offices}/${terrassa}?view=map`);
+  await page
+    .getByRole("button", { name: "Configuración", exact: true })
+    .click();
   const open = page.getByRole("button", { name: "Programación", exact: true });
   const dialog = page.getByRole("dialog");
   for (const action of ["Activar", "Pausar", "Activar", "Pausar"]) {
@@ -253,139 +252,12 @@ test("an owner can enable, pause and resume a future schedule", async ({
   }
 });
 
-// Opt in locally when reviewing cartography, contrast and marker spacing.
-// Resize a single view instead of re-requesting tiles on every device.
-if (process.env.LOCAL_SEO_VISUAL_DIR) {
-  for (const colorScheme of ["light", "dark"] as const) {
-    test(`visual review of local SEO in ${colorScheme} mode`, async ({
-      page,
-    }) => {
-      test.setTimeout(300_000);
-      const capture = async (label: string) => {
-        for (const [width, height] of [
-          [1280, 659],
-          [1280, 715],
-          [1440, 900],
-          [1920, 1080],
-          [1366, 768],
-          [768, 1024],
-          [390, 844],
-          [375, 812],
-        ]) {
-          await page.setViewportSize({ width, height });
-          await page.evaluate(async () => {
-            await document.fonts.ready;
-            document.querySelector("main .overflow-auto")?.scrollTo(0, 0);
-            window.scrollTo(0, 0);
-            await new Promise((resolve) =>
-              requestAnimationFrame(() => requestAnimationFrame(resolve)),
-            );
-          });
-          await page.screenshot({
-            animations: "disabled",
-            path: `${process.env.LOCAL_SEO_VISUAL_DIR}/${colorScheme}-${label}-${width}x${height}.png`,
-          });
-          if (["terrassa", "valencia", "evolucion"].includes(label)) {
-            const map = page.locator(".local-rank-map").first();
-            await map.evaluate((element) =>
-              element.scrollIntoView({ block: "center" }),
-            );
-            await page.screenshot({
-              animations: "disabled",
-              path: `${process.env.LOCAL_SEO_VISUAL_DIR}/${colorScheme}-mapa-${label}-${width}x${height}.png`,
-            });
-            expect
-              .soft(
-                await map.locator(".local-rank-marker").evaluateAll((markers) =>
-                  markers
-                    .filter((marker) => {
-                      const box = marker.getBoundingClientRect();
-                      return !marker.contains(
-                        document.elementFromPoint(
-                          box.x + box.width / 2,
-                          box.y + box.height / 2,
-                        ),
-                      );
-                    })
-                    .map((marker) => marker.getAttribute("title")),
-                ),
-                `${label} ${width}px`,
-              )
-              .toEqual([]);
-          }
-          expect
-            .soft(
-              await page.evaluate(() => {
-                const panel = document.querySelector("main .overflow-auto");
-                return Math.max(
-                  document.documentElement.scrollWidth,
-                  innerWidth +
-                    (panel ? panel.scrollWidth - panel.clientWidth : 0),
-                );
-              }),
-              label,
-            )
-            .toBeLessThanOrEqual(width);
-        }
-        await page.setViewportSize({ width: 1440, height: 900 });
-      };
-      await page.emulateMedia({ colorScheme });
-      await signIn(page, "owner");
-      await page.goto(offices);
-      await expect(
-        page.getByRole("link", { name: "Ver oficina Terrassa" }),
-      ).toBeVisible();
-      await expect(page.locator(".local-map-ready")).toHaveCount(2);
-      await capture("oficinas");
-      await page.getByRole("link", { name: "Ver oficina Terrassa" }).click();
-      await expect(
-        page.locator(".local-rank-map.local-map-ready"),
-      ).toBeVisible();
-      await capture("terrassa");
-      await page
-        .getByRole("button", { name: "Programación", exact: true })
-        .click();
-      await expect(
-        page.getByRole("button", { name: "Activar", exact: true }),
-      ).toBeVisible();
-      await capture("programacion");
-      await page.keyboard.press("Escape");
-      await page.getByRole("tab", { name: "Evolución" }).click();
-      await expect(page.locator(".local-rank-map.local-map-ready")).toHaveCount(
-        2,
-      );
-      await capture("evolucion");
-      await page.getByRole("tab", { name: "Competidores" }).click();
-      await expect(page.getByText("Cobertura de otras fichas")).toBeVisible();
-      await capture("competidores");
-      await page.getByRole("tab", { name: "Ficha", exact: true }).click();
-      await expect(page.getByText("Datos de la ficha")).toBeVisible();
-      await capture("ficha");
-      await page.getByRole("tab", { name: "Actividad" }).click();
-      await expect(
-        page.getByText("Revisión de servicios de Terrassa"),
-      ).toBeVisible();
-      await capture("actividad");
-      await page.goto(`${offices}/${valencia}`);
-      await expect(
-        page.locator(".local-rank-map.local-map-ready"),
-      ).toBeVisible();
-      await capture("valencia");
-      await page.goto(`http://localhost:3117/s/${shareToken}`);
-      await expect(
-        page.frameLocator("iframe").locator(".osw-map.local-map-ready canvas"),
-      ).toBeVisible();
-      await capture("publico");
-    });
-  }
-}
-
 test("mobile fullscreen permits opening and closing an individual result", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   await signIn(page, "viewer");
-  await page.goto(`${offices}/${terrassa}`);
+  await page.goto(`${offices}/${terrassa}?view=map`);
   await page
     .getByRole("button", { name: "Pantalla completa", exact: true })
     .click();
@@ -411,3 +283,83 @@ for (const deviceScaleFactor of [1, 2]) {
     });
   });
 }
+test("summary switches thresholds and links to the selected measured point", async ({
+  page,
+}) => {
+  await signIn(page, "viewer");
+  await page.goto(`${offices}/${terrassa}`);
+  await expect(
+    page.getByRole("button", { name: "Top 3", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
+  for (const n of [10, 20]) {
+    await page.getByRole("button", { name: "Top " + n, exact: true }).click();
+    await expect(
+      page.getByText("Cobertura top " + n, { exact: true }),
+    ).toBeVisible();
+  }
+  await page.locator(".local-rank-marker").first().click();
+  await expect(page.getByText("Fila 1 · Columna 1")).toBeVisible();
+  await page.getByRole("button", { name: /asesor fiscal terrassa/i }).click();
+  await expect(page).toHaveURL(/point=/);
+  await expect(page.locator(".local-rank-marker").first()).toHaveClass(
+    /selected/,
+  );
+  const url = new URL(page.url());
+  url.searchParams.delete("view");
+  await page.goto(url.href);
+  await expect(page.getByRole("tab", { name: "Mapa" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await page.getByRole("tab", { name: "Palabras clave" }).click();
+  const search = page.getByRole("searchbox", { name: "Buscar palabra clave" });
+  await search.fill("valencia");
+  await expect(
+    page.getByRole("button", { name: /asesor fiscal terrassa/i }),
+  ).toHaveCount(0);
+  await search.fill("asesor");
+  await expect(
+    page.getByRole("button", { name: /asesor fiscal terrassa/i }),
+  ).toBeVisible();
+  await page.getByRole("tab", { name: "Informes" }).click();
+  await expect(page.getByTitle("Vista previa del informe")).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Crear informe privado" }),
+  ).toHaveCount(0);
+});
+test("private report preserves selected measurement, excludes internal activity and prints grids", async ({
+  page,
+}) => {
+  await signIn(page, "owner");
+  await page.goto(`${offices}/${terrassa}`);
+  const dates = page.getByLabel("Medición del resumen");
+  const [selected] = await dates.selectOption({ index: 1 });
+  await expect(page).toHaveURL(new RegExp(selected));
+  await page
+    .getByRole("button", { name: "Crear informe", exact: true })
+    .click();
+  await expect(page.getByLabel("Medición del informe")).toHaveValue(selected);
+  const preview = page
+    .frameLocator('iframe[title="Vista previa del informe"]')
+    .locator("body");
+  await expect(preview).toContainText("asesor fiscal terrassa");
+  await expect(preview).not.toContainText("Nota interna");
+  await page.getByRole("button", { name: "Crear informe privado" }).click();
+  const link = page.getByRole("link", { name: /Imprimir o guardar/ });
+  await expect(link).toBeVisible();
+  const href = await link.getAttribute("href");
+  if (!href) throw new Error("Missing print link");
+  await page.goto(href.split("?")[0]);
+  const pins = page.locator(".osw-pin");
+  await expect(pins).toHaveCount(25);
+  await page.getByRole("combobox", { name: "Cobertura" }).selectOption("20");
+  await expect(pins.first()).toHaveText("100%");
+  await page
+    .getByRole("combobox", { name: "Palabras clave" })
+    .selectOption("asesor fiscal terrassa");
+  await expect(pins.first()).toHaveText(/^\d+$/);
+  await page.goto(href);
+  await expect(page.locator("figure svg").first()).toBeVisible();
+  await expect(page.locator("body")).not.toContainText("Nota interna");
+  await expect(page.locator("canvas")).toHaveCount(0);
+});

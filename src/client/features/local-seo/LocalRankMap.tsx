@@ -1,36 +1,96 @@
-import { rankFill } from "@/shared/rank-map-presentation";
-import { useEffect } from "react";
 import {
-  divIcon,
+  coverageMarker,
+  rankMarker,
+  variationMarker,
+  RANK_STATES,
+} from "@/shared/rank-map-presentation";
+import { useEffect, useState } from "react";
+import {
+  control,
+  DivIcon,
+  DomEvent,
   type LatLngBoundsExpression,
   type Map as LeafletMap,
 } from "leaflet";
 import { MapContainer, Marker, useMap } from "react-leaflet";
-import {
-  LocalPointStatus,
-  localPointLabel,
-  LOCAL_RANK_DEPTH,
-} from "@/shared/local-seo";
+import { DistanceUnit } from "@/shared/distance-unit";
+import { useGoogleBasemap } from "@/shared/open-map-origin";
+import { useDistanceUnit } from "./useDistanceUnit";
+import { searchedFrom } from "./localPointDisplay";
 import { LocalBasemap } from "./LocalBasemap";
 import type { LocalGridDisplayPoint } from "./LocalRankGrid";
 
 const GRID_PADDING = {
-  paddingTopLeft: [40, 94] as [number, number],
-  paddingBottomRight: [40, 52] as [number, number],
+  paddingTopLeft: [32, 76] as [number, number],
+  paddingBottomRight: [32, 60] as [number, number],
   maxZoom: 18,
 };
 
 const groups = new Map<string, Set<LeafletMap>>();
 const synchronizing = new WeakSet<LeafletMap>();
 
+type Theme = "auto" | "light" | "dark";
+type Mode = "preview" | "coverage" | "variation" | "position";
+
+function pinFor(point: LocalGridDisplayPoint, mode: Mode) {
+  switch (mode) {
+    case "coverage":
+      return coverageMarker(point.coverage ?? null);
+    case "variation":
+      return variationMarker(point);
+    case "preview":
+      return {
+        ...RANK_STATES.pending,
+        label: "·",
+        description: "Vista previa",
+      };
+    case "position":
+      return rankMarker(point);
+  }
+}
+
+// Leaflet reuses the outer button when the metric or selection changes.
+// Refresh its accessible name whenever it replaces the badge.
+class PointIcon extends DivIcon {
+  override createIcon(oldIcon?: HTMLElement) {
+    const element = super.createIcon(oldIcon);
+    if (this.options.html instanceof HTMLElement) {
+      element.setAttribute("aria-label", this.options.html.title);
+      element.setAttribute(
+        "aria-pressed",
+        String(element.classList.contains("selected")),
+      );
+    }
+    return element;
+  }
+}
+
 function GridControls({
   bounds,
   syncGroup,
+  theme,
+  onTheme,
+  unit,
 }: {
   bounds: LatLngBoundsExpression;
+  theme: Theme;
+  onTheme: (theme: Theme) => void;
+  unit: DistanceUnit;
   syncGroup?: string;
 }) {
   const map = useMap();
+  useEffect(() => {
+    const scale = control
+      .scale({
+        imperial: unit === DistanceUnit.Mi,
+        metric: unit === DistanceUnit.Km,
+        maxWidth: 75,
+      })
+      .addTo(map);
+    return () => {
+      scale.remove();
+    };
+  }, [map, unit]);
   useEffect(() => {
     // Leaflet focuses the entire map on mousedown. In a scrolling panel that
     // moves the clicked marker before mouseup, so the click is lost.
@@ -78,8 +138,25 @@ function GridControls({
   return (
     <div
       className="local-map-actions"
-      onClick={(event) => event.stopPropagation()}
+      ref={(node) => {
+        if (node) DomEvent.disableClickPropagation(node);
+      }}
     >
+      {!useGoogleBasemap && (
+        <select
+          aria-label="Tema del mapa"
+          value={theme}
+          onChange={(event) => {
+            const value = event.currentTarget.value;
+            if (value === "auto" || value === "dark" || value === "light")
+              onTheme(value);
+          }}
+        >
+          <option value="auto">Automático</option>
+          <option value="light">Claro</option>
+          <option value="dark">Oscuro</option>
+        </select>
+      )}
       <button type="button" onClick={fit}>
         Recentrar
       </button>
@@ -93,6 +170,7 @@ export default function LocalRankMap({
   selectedPointId,
   onSelect,
   preview,
+  mode,
   syncGroup,
 }: {
   projectId: string;
@@ -100,8 +178,12 @@ export default function LocalRankMap({
   selectedPointId?: string;
   onSelect: (id: string) => void;
   preview: boolean;
+  mode: Mode;
   syncGroup?: string;
 }) {
+  const [theme, setTheme] = useState<Theme>("auto");
+  const unit = useDistanceUnit();
+  const center = points[Math.floor(points.length / 2)];
   const bounds: LatLngBoundsExpression = points.map((point) => [
     point.latitude,
     point.longitude,
@@ -116,38 +198,43 @@ export default function LocalRankMap({
       scrollWheelZoom={false}
       attributionControl={false}
       className="z-0 h-full w-full local-rank-map"
-      aria-label="Posiciones en Google Maps por ubicación"
     >
-      <GridControls bounds={bounds} syncGroup={syncGroup} />
-      <LocalBasemap projectId={projectId} />
+      <GridControls
+        bounds={bounds}
+        syncGroup={syncGroup}
+        theme={theme}
+        onTheme={setTheme}
+        unit={unit}
+      />
+      <LocalBasemap projectId={projectId} theme={theme} />
       {points.map((point) => {
-        const color = rankFill(
-          point.status === LocalPointStatus.Completed ? point.rank : null,
-        );
-        const label = preview
-          ? "·"
-          : point.status === LocalPointStatus.Pending
-            ? "…"
-            : point.status === LocalPointStatus.Failed
-              ? "!"
-              : (point.rank ??
-                ((point.resultsCount ?? 0) < LOCAL_RANK_DEPTH ? "?" : "–"));
-        const title = `Punto ${point.row + 1}, ${point.col + 1} · ${preview ? "Vista previa" : localPointLabel(point)}`;
+        const pin = pinFor(point, mode);
+        const selected = selectedPointId === point.id;
+        const title = `Fila ${point.row + 1}, columna ${point.col + 1} · ${searchedFrom(point, center, unit)} · ${pin.description}${selected ? " · Seleccionado" : ""}`;
+        const badge = document.createElement("span");
+        badge.style.backgroundColor = pin.fill;
+        badge.style.color = pin.ink;
+        badge.textContent = pin.label;
+        badge.title = title;
+        if (pin.label.length >= 3) badge.className = "compact";
+        const size = mode === "coverage" ? 40 : 36;
         return (
           <Marker
             key={point.id}
             position={[point.latitude, point.longitude]}
             interactive={!preview}
             keyboard={!preview}
-            title={title}
-            zIndexOffset={selectedPointId === point.id ? 1000 : 0}
-            icon={divIcon({
-              className:
-                "local-rank-marker" +
-                (selectedPointId === point.id ? " selected" : ""),
-              iconSize: [32, 32],
-              html: `<span style="background:${color}">${label}</span>`,
-            })}
+            zIndexOffset={selected ? 1000 : 0}
+            icon={
+              new PointIcon({
+                className:
+                  "local-rank-marker" +
+                  (selected ? " selected" : "") +
+                  (point === center ? " center" : ""),
+                iconSize: [size, size],
+                html: badge,
+              })
+            }
             eventHandlers={{
               click: () => onSelect(point.id),
               keydown: ({ originalEvent }) => {

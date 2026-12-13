@@ -9,6 +9,7 @@ type SortableColumn = {
 export function SortableHeader({
   column,
   label,
+  ariaLabel,
   helpText,
   title,
   align,
@@ -16,6 +17,7 @@ export function SortableHeader({
 }: {
   column: SortableColumn;
   label: string;
+  ariaLabel?: string;
   helpText?: string;
   /** Native tooltip, for tables that don't use the floating help label. */
   title?: string;
@@ -29,7 +31,7 @@ export function SortableHeader({
       className={`inline-flex items-center gap-1 font-medium transition-colors hover:text-foreground ${className ?? ""}`}
       onClick={column.getToggleSortingHandler()}
       title={title}
-      aria-label={`Sort by ${label}`}
+      aria-label={ariaLabel ?? `Sort by ${label}`}
       aria-pressed={!!sorted}
     >
       {helpText ? <HelpLabel label={label} helpText={helpText} /> : label}

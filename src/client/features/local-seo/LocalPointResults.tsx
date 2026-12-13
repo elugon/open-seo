@@ -1,12 +1,7 @@
 import { sameLocalBusiness } from "@/shared/local-comparisons";
 import type { getLocalScan } from "@/serverFunctions/local-seo";
 import { EmptyState } from "@/client/components/EmptyState";
-import {
-  Card,
-  CardAction,
-  CardHeader,
-  CardTitle,
-} from "@/client/components/ui/card";
+import { Card, CardHeader, CardTitle } from "@/client/components/ui/card";
 import {
   Table,
   TableBody,
@@ -15,12 +10,9 @@ import {
   TableHeader,
   TableRow,
 } from "@/client/components/ui/table";
-import { type DistanceUnit, formatDistance } from "@/shared/distance-unit";
-import {
-  LocalPointStatus,
-  localPointLabel,
-  localPointOffsetKm,
-} from "@/shared/local-seo";
+import { searchedFrom } from "./localPointDisplay";
+import { variationMarker } from "@/shared/rank-map-presentation";
+import { LocalPointStatus, localPointLabel } from "@/shared/local-seo";
 import type { LocalGridDisplayPoint } from "./LocalRankGrid";
 import { useDistanceUnit } from "./useDistanceUnit";
 
@@ -44,10 +36,19 @@ export function LocalPointResults({
   return (
     <Card className="h-full min-h-0 min-w-0 gap-0 overflow-hidden py-0 shadow-none">
       <CardHeader className="shrink-0 items-center gap-2 px-4 py-3">
-        <CardTitle className="text-sm">{localPointLabel(point)}</CardTitle>
-        <CardAction className="row-span-1 self-center text-xs text-muted-foreground">
+        <CardTitle aria-live="polite" className="text-sm">
+          Fila {point.row + 1} · Columna {point.col + 1} ·{" "}
+          {localPointLabel(point)}
+        </CardTitle>
+        <p className="text-xs text-muted-foreground">
           {searchedFrom(point, center, unit)}
-        </CardAction>
+        </p>
+        {point.change && (
+          <p className="text-xs">
+            {variationMarker(point).description} respecto a la medición
+            comparada
+          </p>
+        )}
       </CardHeader>
       <div className="min-h-0 flex-1 overflow-y-auto border-t border-border">
         {point.status !== LocalPointStatus.Completed ? (
@@ -121,20 +122,4 @@ export function LocalPointResults({
       </div>
     </Card>
   );
-}
-
-/** Where a point's search ran, e.g. "Searched 2 km north, 2 km west of the center". */
-function searchedFrom(
-  point: LocalGridDisplayPoint,
-  center: { latitude: number; longitude: number },
-  unit: DistanceUnit,
-) {
-  const { north, east } = localPointOffsetKm(center, point);
-  const parts = [
-    north &&
-      `${formatDistance(Math.abs(north), unit)} ${north > 0 ? "al norte" : "al sur"}`,
-    east &&
-      `${formatDistance(Math.abs(east), unit)} ${east > 0 ? "al este" : "al oeste"}`,
-  ].filter(Boolean);
-  return parts.length ? `${parts.join(", ")} del centro` : "Punto central";
 }

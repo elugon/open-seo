@@ -8,8 +8,10 @@ import { GoogleMapsTiles } from "./GoogleMapsTiles";
 export function LocalBasemap({
   projectId,
   onReady,
+  theme = "auto",
 }: {
   projectId: string;
+  theme?: "auto" | "light" | "dark";
   onReady?: (ready: boolean) => void;
 }) {
   const map = useMap();
@@ -38,21 +40,28 @@ export function LocalBasemap({
     if (google) return;
     const root = document.documentElement;
     const attach = () =>
-      attachOpenMap(map, root.dataset.theme === "openseo-dark", setStatus);
+      attachOpenMap(
+        map,
+        theme === "auto"
+          ? root.dataset.theme === "openseo-dark"
+          : theme === "dark",
+        setStatus,
+      );
     let detach = attach();
     const observer = new MutationObserver(() => {
       detach();
       detach = attach();
     });
-    observer.observe(root, {
-      attributes: true,
-      attributeFilter: ["data-theme"],
-    });
+    if (theme === "auto")
+      observer.observe(root, {
+        attributes: true,
+        attributeFilter: ["data-theme"],
+      });
     return () => {
       observer.disconnect();
       detach();
     };
-  }, [map, attempt, google]);
+  }, [map, attempt, google, theme]);
 
   useEffect(() => {
     onReady?.(status === "ready");

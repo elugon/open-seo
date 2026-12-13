@@ -9,7 +9,7 @@ type Counts = {
   rankTotal: number;
 };
 
-function localCoveragePercent(
+export function localCoveragePercent(
   n: number,
   completed: number,
   precision: 0 | 2 = 0,
@@ -169,6 +169,8 @@ export function compareLocalScans(before: Observation, after: Observation) {
       pairs.length !== after.points.length,
     improved: pairs.filter((p) => p.change === "improved").length,
     declined: pairs.filter((p) => p.change === "declined").length,
+    appeared: pairs.filter((p) => p.change === "appeared").length,
+    disappeared: pairs.filter((p) => p.change === "disappeared").length,
     // Use the common denominator before rounding. Subtracting rounded
     // endpoints would turn a one-cell gain on a 3×3 grid into 12 pp.
     delta: top3Delta(first.top3, last.top3, pairs.length),
@@ -203,7 +205,7 @@ function businessGrid(data: Observation, business: Office) {
   }));
 }
 
-function normalizeLocalBusinesses<T extends Office>(entries: T[]): T[] {
+export function normalizeLocalBusinesses<T extends Office>(entries: T[]): T[] {
   const byPlace = new Map<string, string>();
   const byCid = new Map<string, string>();
   for (const row of entries) {
@@ -252,15 +254,17 @@ export function localCompetitors(
             { ...current, points },
           )
         : null;
+    const leadingPoints: Point[] = [];
     let ahead = 0,
       behind = 0;
     for (const point of points) {
       if (point.status !== LocalPointStatus.Completed || point.rank == null)
         continue;
       const rank = current.points.find((p) => p.id === point.id)?.rank;
-      if (rank == null) continue;
-      if (rank < point.rank) ahead++;
-      if (rank > point.rank) behind++;
+      if (rank == null || rank > point.rank) {
+        leadingPoints.push(point);
+        if (rank != null) behind++;
+      } else if (rank < point.rank) ahead++;
     }
     return {
       identity,
@@ -273,6 +277,7 @@ export function localCompetitors(
       trend,
       ahead,
       behind,
+      leadingPoints,
       own: offices.some((office) => sameLocalBusiness(business, office)),
     };
   });
