@@ -58,6 +58,12 @@ if (process.env.LOCAL_SEO_VISUAL_DIR) {
               page.getByRole("tab", { selected: true }),
             ).toBeInViewport({ ratio: 0.98 });
           }
+          if (label === "desglose") {
+            await page
+              .locator("details[open]")
+              .filter({ hasText: "Detalle de las búsquedas" })
+              .evaluate((el) => el.scrollIntoView({ block: "center" }));
+          }
           await page.screenshot({
             animations: "disabled",
             path: `${process.env.LOCAL_SEO_VISUAL_DIR}/${colorScheme}-${label}-${width}x${height}.png`,
@@ -121,6 +127,12 @@ if (process.env.LOCAL_SEO_VISUAL_DIR) {
         page.locator(".local-rank-map.local-map-ready"),
       ).toBeVisible();
       await capture("resumen");
+      const breakdown = page
+        .locator("summary")
+        .filter({ hasText: "Detalle de las búsquedas" });
+      await breakdown.click();
+      await capture("desglose");
+      await breakdown.click();
       await page.getByRole("tab", { name: "Mapa" }).click();
       await expect(
         page.locator(".local-rank-map.local-map-ready"),

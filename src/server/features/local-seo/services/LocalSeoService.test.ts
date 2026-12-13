@@ -289,9 +289,9 @@ describe("saved local SEO scans", () => {
     });
     expect(saved.points.slice(0, 4).map(localPointLabel)).toEqual([
       "Error de búsqueda",
-      "#2",
+      "#2 · 1 resultado",
       "Error de búsqueda",
-      "Sin aparición · 0 resultados",
+      "Sin resultados",
     ]);
   });
 

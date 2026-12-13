@@ -139,8 +139,13 @@ async function seedOffice(
         id: crypto.randomUUID(),
         scanId: scan.id,
         status: LocalPointStatus.Completed,
-        rank: 1 + ((index * 7 + i) % 12),
-        resultsCount: businesses.length,
+        rank: index === 4 || index === 9 ? null : 1 + ((index * 7 + i) % 12),
+        resultsCount:
+          index === 4
+            ? businesses.length - 1
+            : index === 9
+              ? 0
+              : businesses.length,
         collectedAt: date,
       }),
     );
@@ -169,21 +174,27 @@ async function seedOffice(
       db.insert(localRankScans).values(scan),
       db.insert(localRankBusinesses).values(businesses),
       ...grid.map((point) => db.insert(localRankPoints).values(point)),
-      ...grid.map((point) =>
-        db.insert(localRankResults).values(
-          businesses.map(({ id: businessId }, index) => ({
-            id: crypto.randomUUID(),
-            pointId: point.id,
-            businessId,
-            rank:
-              index === 0
-                ? point.rank
-                : index >= point.rank
-                  ? index + 1
-                  : index,
-          })),
+      ...grid
+        .filter((point) => point.resultsCount > 0)
+        .map((point) =>
+          db.insert(localRankResults).values(
+            businesses
+              .slice(point.rank === null ? 1 : 0)
+              .map(({ id: businessId }, index) => ({
+                id: crypto.randomUUID(),
+                pointId: point.id,
+                businessId,
+                rank:
+                  point.rank === null
+                    ? index + 1
+                    : index === 0
+                      ? point.rank
+                      : index >= point.rank
+                        ? index + 1
+                        : index,
+              })),
+          ),
         ),
-      ),
     ]);
   }
 }

@@ -54,11 +54,18 @@ describe("office summary", () => {
       if (p < 4 || (k === 16 && p === 4)) return 7;
       return null;
     });
+    const absent = rows.filter((p) => p.rank === null);
+    absent.slice(0, 11).forEach((p) => (p.resultsCount = 0));
+    absent.slice(11, 170).forEach((p) => (p.resultsCount = 17));
     const data = buildLocalSummary({ ...base, rows });
     expect(data.summary).toMatchObject({
       total: 650,
       completed: 650,
       found: 85,
+      empty: 11,
+      short: 159,
+      missing: 395,
+      unknown: 0,
       top3: 18,
       top3Percent: 2.77,
       visibilityPercent: 13.08,
@@ -81,6 +88,8 @@ describe("office summary", () => {
     const { summary } = buildLocalSummary({ ...base, rows });
     expect(summary).toMatchObject({
       short: 81,
+      empty: 0,
+      unknown: 0,
       missing: 569,
       failed: 0,
       averageRank: null,
@@ -97,6 +106,20 @@ describe("office summary", () => {
       top3Percent: null,
     });
     expect(partial.opportunities.absent).toHaveLength(0);
+  });
+
+  it("does not treat a historical observation without a count as an empty search", () => {
+    const rows = sample(1, () => null).map((point) => ({
+      ...point,
+      resultsCount: null,
+    }));
+    expect(buildLocalSummary({ ...base, rows }).summary).toMatchObject({
+      unknown: 25,
+      short: 0,
+      empty: 0,
+      missing: 0,
+      completed: 25,
+    });
   });
 
   it("compares only matching complete keyword grids and ignores newly added terms", () => {
