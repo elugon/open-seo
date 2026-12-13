@@ -1,3 +1,4 @@
+import { verifyMapAlignment } from "./local-seo-alignment";
 import { importPKCS8, SignJWT } from "jose";
 import { expect, test, type Page } from "@playwright/test";
 import {
@@ -262,6 +263,8 @@ if (process.env.LOCAL_SEO_VISUAL_DIR) {
       test.setTimeout(300_000);
       const capture = async (label: string) => {
         for (const [width, height] of [
+          [1280, 659],
+          [1280, 715],
           [1440, 900],
           [1920, 1080],
           [1366, 768],
@@ -280,7 +283,7 @@ if (process.env.LOCAL_SEO_VISUAL_DIR) {
           });
           await page.screenshot({
             animations: "disabled",
-            path: `${process.env.LOCAL_SEO_VISUAL_DIR}/${colorScheme}-${label}-${width}.png`,
+            path: `${process.env.LOCAL_SEO_VISUAL_DIR}/${colorScheme}-${label}-${width}x${height}.png`,
           });
           if (["terrassa", "valencia", "evolucion"].includes(label)) {
             const map = page.locator(".local-rank-map").first();
@@ -289,7 +292,7 @@ if (process.env.LOCAL_SEO_VISUAL_DIR) {
             );
             await page.screenshot({
               animations: "disabled",
-              path: `${process.env.LOCAL_SEO_VISUAL_DIR}/${colorScheme}-mapa-${label}-${width}.png`,
+              path: `${process.env.LOCAL_SEO_VISUAL_DIR}/${colorScheme}-mapa-${label}-${width}x${height}.png`,
             });
             expect
               .soft(
@@ -392,3 +395,19 @@ test("mobile fullscreen permits opening and closing an individual result", async
   await panel.getByRole("button", { name: "Cerrar", exact: true }).click();
   await expect(panel).toBeHidden();
 });
+
+for (const deviceScaleFactor of [1, 2]) {
+  test.describe(`geographic alignment at ${deviceScaleFactor}x`, () => {
+    test.use({ deviceScaleFactor, viewport: { width: 1280, height: 659 } });
+    test("the basemap covers the grid and stays aligned after resizing", async ({
+      page,
+    }) => {
+      await signIn(page, "viewer");
+      await verifyMapAlignment(
+        page,
+        openMap,
+        `${offices}/${terrassa}?view=map`,
+      );
+    });
+  });
+}

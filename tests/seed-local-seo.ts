@@ -56,6 +56,7 @@ async function seedOffice(
   gridSize: number,
   checks: number,
 ) {
+  const spacingKm = gridSize === 5 ? 2 : 1;
   const tracker = {
     id,
     projectId,
@@ -65,7 +66,7 @@ async function seedOffice(
     cid: id,
     ...coords,
     gridSize,
-    spacingKm: 1,
+    spacingKm,
     languageCode: "es",
     createdAt: createdAt.toISOString(),
   };
@@ -132,23 +133,25 @@ async function seedOffice(
         reviews: 52 + i,
       };
     });
-    const grid = buildLocalGrid(coords, gridSize, 1).map((p, index) => ({
-      ...p,
-      id: crypto.randomUUID(),
-      scanId: scan.id,
-      status: LocalPointStatus.Completed,
-      rank: 1 + ((index * 7 + i) % 12),
-      resultsCount: businesses.length,
-      collectedAt: date,
-    }));
+    const grid = buildLocalGrid(coords, gridSize, spacingKm).map(
+      (p, index) => ({
+        ...p,
+        id: crypto.randomUUID(),
+        scanId: scan.id,
+        status: LocalPointStatus.Completed,
+        rank: 1 + ((index * 7 + i) % 12),
+        resultsCount: businesses.length,
+        collectedAt: date,
+      }),
+    );
     await db.batch([
       db.insert(localRankChecks).values(check),
       db.insert(localRankConfigs).values({
         checkId: check.id,
         ...coords,
         gridSize,
-        spacingKm: 1,
-        zoom: localGridZoom(1, coords.latitude),
+        spacingKm,
+        zoom: localGridZoom(spacingKm, coords.latitude),
         languageCode: "es",
         device: "mobile",
         depth: LOCAL_RANK_DEPTH,
