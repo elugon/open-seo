@@ -229,7 +229,7 @@ function render(figure: HTMLElement, cfg: RankGridConfig, grant?: string) {
     const selectedGrid = grids[selected];
     const states = selectedGrid
       ? rankLegendStates(Array.from(selectedGrid.byLocation.values()))
-      : [RANK_STATES.missing];
+      : [{ ...RANK_STATES.missing, description: "Sin posición media" }];
     const bands = coverage
       ? COVERAGE_BANDS
       : [

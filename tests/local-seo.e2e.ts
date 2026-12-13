@@ -149,15 +149,20 @@ test("public sharing checks the token and untrusted report scripts stay blocked"
   // point should contribute to the mean of the two measurements.
   const pins = frame.locator(".osw-pin");
   const center = frame.locator(".osw-pin.home");
+  const legend = frame.locator(".osw-legend");
   await expect(pins).toHaveCount(25);
   await expect(center).toHaveText("6");
+  await expect(pins.filter({ hasText: "–" })).toHaveCount(1);
+  await expect(legend).toContainText("Sin posición media");
   const keyword = frame.getByRole("combobox", { name: "Palabras clave" });
   await keyword.selectOption("asesor fiscal terrassa");
   await expect(pins).toHaveCount(9);
   await expect(center).toHaveText("5");
+  await expect(legend).not.toContainText("Sin posición media");
   await keyword.selectOption("gestoría terrassa");
   await expect(pins).toHaveCount(25);
   await expect(center).toHaveText("7");
+  await expect(legend).toContainText("Sin datos suficientes");
   await expect(page.locator("iframe")).not.toHaveAttribute(
     "sandbox",
     /allow-same-origin/,

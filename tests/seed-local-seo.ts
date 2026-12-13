@@ -225,7 +225,7 @@ async function seed() {
           col,
           lat,
           lng,
-          rank: size === 3 ? i + 1 : 7,
+          rank: size === 3 ? i + 1 : i === 0 ? null : 7,
         }),
       ),
     })),
