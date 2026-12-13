@@ -1,6 +1,7 @@
 import { RANK_BANDS, rankFill } from "../shared/rank-map-presentation";
 import L from "leaflet";
 import { attachOpenMap } from "../shared/open-map";
+import mapLibreCss from "maplibre-gl/dist/maplibre-gl.css?inline";
 import leafletCss from "leaflet/dist/leaflet.css?inline";
 import { addGoogleAttribution } from "./google-attribution";
 import { DistanceUnit, formatDistance } from "../shared/distance-unit";
@@ -424,7 +425,7 @@ function boot() {
   );
   if (figures.length === 0) return;
   const style = document.createElement("style");
-  style.textContent = leafletCss + STYLE;
+  style.textContent = leafletCss + mapLibreCss + STYLE;
   document.head.appendChild(style);
   for (const figure of figures) {
     const data = figure.querySelector('script[type="application/json"]');

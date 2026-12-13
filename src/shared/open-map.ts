@@ -14,9 +14,27 @@ export function attachOpenMap(
   map: LeafletMap,
   dark: boolean,
   onState: (state: MapState) => void,
-) {
+): () => void {
   const container = map.getContainer();
+  // Leaflet may mount in a hidden tab. MapLibre substitutes 400 × 300 for
+  // a zero-sized container and skips the first ResizeObserver notification.
+  if (!container.clientWidth || !container.clientHeight) {
+    onState("loading");
+    let detach: (() => void) | undefined;
+    const observer = new ResizeObserver(() => {
+      if (!container.clientWidth || !container.clientHeight) return;
+      observer.disconnect();
+      map.invalidateSize({ animate: false });
+      detach = attachOpenMap(map, dark, onState);
+    });
+    observer.observe(container);
+    return () => {
+      observer.disconnect();
+      detach?.();
+    };
+  }
   let stopped = false;
+  let disconnect: (() => void) | undefined;
   let current: MapState | undefined;
   function show(state: MapState) {
     if (stopped || current === state) return;
@@ -29,6 +47,7 @@ export function attachOpenMap(
   const layer = maplibreGL({
     style: OPEN_MAP_ORIGIN + "/styles/" + (dark ? "dark" : "positron"),
     attributionControl: false,
+    trackResize: false,
     transformRequest(url) {
       if (new URL(url).origin !== OPEN_MAP_ORIGIN)
         throw new Error("Origen cartográfico no permitido");
@@ -47,6 +66,30 @@ export function attachOpenMap(
     const gl = layer.getMaplibreMap();
     let contextLost = false;
     let checkContent = false;
+    // Observe the padded GL layer itself. Its adapter resizes it a frame
+    // after Leaflet has processed a resize, including fullscreen transitions.
+    const host = layer.getContainer();
+    const sync = () => {
+      if (stopped || contextLost || !host.clientWidth || !host.clientHeight)
+        return;
+      gl.resize();
+      const center = map.getCenter();
+      gl.jumpTo({ center: [center.lng, center.lat], zoom: map.getZoom() - 1 });
+      gl.triggerRepaint();
+    };
+    const observer = new ResizeObserver(sync);
+    observer.observe(host);
+    const restore = () => {
+      if (!document.hidden) {
+        map.invalidateSize({ animate: false });
+        sync();
+      }
+    };
+    document.addEventListener("visibilitychange", restore);
+    disconnect = () => {
+      observer.disconnect();
+      document.removeEventListener("visibilitychange", restore);
+    };
     function checkFrame() {
       if (stopped || contextLost || !gl.loaded()) return;
       // MapLibre also considers errored tiles settled. After a resource error,
@@ -89,6 +132,7 @@ export function attachOpenMap(
   }
   return () => {
     stopped = true;
+    disconnect?.();
     clearTimeout(timeout);
     layer.remove();
     credit.remove();
