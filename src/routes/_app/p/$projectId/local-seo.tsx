@@ -2,6 +2,7 @@ import { createFileRoute, Outlet, useParams } from "@tanstack/react-router";
 import { BackLink, PageHeader } from "@/client/components/PageHeader";
 import { OfficeSelector } from "@/client/features/local-seo/OfficeSelector";
 import { pageHead } from "@/client/lib/pageHead";
+import mapLibreCss from "maplibre-gl/dist/maplibre-gl.css?url";
 import leafletCss from "leaflet/dist/leaflet.css?url";
 import localRankMapCss from "@/client/features/local-seo/local-rank-map.css?url";
 import { distanceUnitQueryOptions } from "@/client/features/settings/distanceUnitQueries";
@@ -12,6 +13,7 @@ export const Route = createFileRoute("/_app/p/$projectId/local-seo")({
     ...pageHead("SEO local"),
     links: [
       { rel: "stylesheet", href: leafletCss },
+      { rel: "stylesheet", href: mapLibreCss },
       { rel: "stylesheet", href: localRankMapCss },
     ],
   }),

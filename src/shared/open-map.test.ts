@@ -1,10 +1,16 @@
 import { EventEmitter } from "node:events";
 import { map } from "leaflet";
-import { expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { attachOpenMap, type MapState } from "./open-map";
 
 vi.mock("leaflet", () => ({
-  map: () => ({ getContainer: () => ({ classList: { toggle: vi.fn() } }) }),
+  map: () => ({
+    getContainer: () => ({
+      clientWidth: 600,
+      clientHeight: 420,
+      classList: { toggle: vi.fn() },
+    }),
+  }),
   control: {
     attribution: () => ({
       addTo: () => ({ addAttribution: vi.fn(), remove: vi.fn() }),
@@ -14,8 +20,30 @@ vi.mock("leaflet", () => ({
 
 const getMaplibreMap = vi.hoisted(() => vi.fn());
 vi.mock("@maplibre/maplibre-gl-leaflet", () => ({
-  maplibreGL: () => ({ addTo: vi.fn(), getMaplibreMap, remove: vi.fn() }),
+  maplibreGL: () => ({
+    getContainer: vi.fn(),
+    addTo: vi.fn(),
+    getMaplibreMap,
+    remove: vi.fn(),
+  }),
 }));
+
+beforeEach(() => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  vi.stubGlobal("document", {
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  });
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 function mount() {
   const gl = Object.assign(new EventEmitter(), {
