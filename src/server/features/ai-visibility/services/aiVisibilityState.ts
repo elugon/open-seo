@@ -1,3 +1,4 @@
+import { AiVisibilityError } from "./aiVisibilityErrors";
 import { supportsFollowup } from "./aiVisibilityLegacyBilling";
 import { followupsSupportedInstallation } from "./aiVisibilityFollowupConfig";
 import { AiVisibilityRepository as repo } from "../repositories/AiVisibilityRepository";
@@ -17,7 +18,7 @@ import {
   aiTopics,
   trackerEngines,
 } from "./aiVisibilityConfiguration";
-import { aiRunView } from "./aiVisibilityResults";
+import { aiRunView } from "./aiVisibilityResultSet";
 import { reconcileAiRun } from "./aiVisibilityRuns";
 import { hasDataforseoAccess } from "@/server/lib/provider-access";
 import { getDiagnosticApiAvailability } from "./aiVisibilityGeminiApiConfig";
@@ -42,18 +43,30 @@ const AI_ENGINE_NOTES: Record<
 
 export async function getTracker(input: {
   projectId: string;
-}): Promise<AiTrackerState> {
+  beforeRunId?: string | null;
+}): Promise<AiTrackerState & { nextBeforeRunId?: string | null }> {
+  const before = input.beforeRunId
+    ? await repo.getRun(input.projectId, input.beforeRunId)
+    : undefined;
+  if (input.beforeRunId && !before)
+    throw new AiVisibilityError(
+      "RUN_NOT_FOUND",
+      "This run is not available in the selected project.",
+    );
+  const pageSize = 10;
   const [config, competitors, recent, providerKey, project] = await Promise.all(
     [
       repo.getConfiguration(input.projectId),
       repo.listCompetitors(input.projectId),
-      repo.listRuns(input.projectId, 10),
+      repo.listRuns(input.projectId, pageSize + 1, before ?? undefined),
       hasDataforseoAccess(),
       repo.getProject(input.projectId),
     ],
   );
   // A run whose workflow stopped is failed here, so it never looks stuck.
-  const runs = await Promise.all(recent.map((run) => reconcileAiRun(run)));
+  const runs = await Promise.all(
+    recent.slice(0, pageSize).map((run) => reconcileAiRun(run)),
+  );
   const [observations, answered] = await Promise.all([
     repo.getObservationStatuses(runs.map((r) => r.id)),
     config
@@ -145,6 +158,7 @@ export async function getTracker(input: {
     brands,
     engines: trackerEngines(tracker),
     capabilities,
+    nextBeforeRunId: recent.length > pageSize ? runs[pageSize - 1].id : null,
     recentRuns: runs.map((r) =>
       aiRunView(
         r,

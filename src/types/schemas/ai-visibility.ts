@@ -197,6 +197,21 @@ export const aiResultsSchema = aiProjectSchema.extend({
     ),
   limit: z.number().int().min(1).max(50).default(25),
 });
+export const aiMcpResultsSchema = aiResultsSchema.extend({
+  includeAnswers: z
+    .boolean()
+    .optional()
+    .describe(
+      "Return stored conversations in bounded pages. Requires runId and includeHistory=false.",
+    ),
+  cursor: z
+    .string()
+    .regex(/^\d+(?:\.[a-f0-9]{64})?$/)
+    .nullish()
+    .describe(
+      "Pass nextCursor from the same run and filters, including includeAnswers.",
+    ),
+});
 /**
  * App reads take the whole result set in one call: it is bounded by one run's
  * prompts and engines, or one prompt's latest 50 runs. Omit limit for every row.

@@ -82,6 +82,8 @@ export async function exportAiData(input: AiExportInput, baseUrl: string) {
             "run_legacy_provider_confirmed_charge_usd",
             "run_legacy_provider_unknown_operations",
             "run_legacy_provider_confirmed_subtotal_usd",
+            "initial_consulted_pages",
+            "followup_consulted_pages",
           ]
             .map(csvCell)
             .join(","),
@@ -138,6 +140,9 @@ export async function exportAiData(input: AiExportInput, baseUrl: string) {
               legacyUsage?.confirmedChargeUsd,
               legacyUsage?.unknownOperations,
               legacyUsage?.confirmedSubtotalUsd,
+              a.consultedSources && JSON.stringify(a.consultedSources),
+              followup?.consultedSources &&
+                JSON.stringify(followup.consultedSources),
             ]
               .map(csvCell)
               .join(",");

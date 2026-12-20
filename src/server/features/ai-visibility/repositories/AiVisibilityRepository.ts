@@ -1,4 +1,15 @@
-import { and, asc, desc, eq, inArray, isNull, lte, ne } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  inArray,
+  isNull,
+  lt,
+  lte,
+  ne,
+  or,
+} from "drizzle-orm";
 import { chunk } from "remeda";
 import { db } from "@/db";
 import { runBatch } from "@/db/runBatch";
@@ -73,11 +84,24 @@ async function getRunInternal(runId: string) {
   );
 }
 
-async function listRuns(projectId: string, limit = 20) {
+async function listRuns(projectId: string, limit = 20, before?: RunRow) {
   return db
     .select()
     .from(aiRuns)
-    .where(eq(aiRuns.projectId, projectId))
+    .where(
+      and(
+        eq(aiRuns.projectId, projectId),
+        before
+          ? or(
+              lt(aiRuns.createdAt, before.createdAt),
+              and(
+                eq(aiRuns.createdAt, before.createdAt),
+                lt(aiRuns.id, before.id),
+              ),
+            )
+          : undefined,
+      ),
+    )
     .orderBy(desc(aiRuns.createdAt), desc(aiRuns.id))
     .limit(limit);
 }
@@ -140,6 +164,7 @@ async function getObservations(
       asc(aiPrompts.topic),
       asc(aiPrompts.text),
       asc(aiObservations.engine),
+      asc(aiObservations.id),
     );
 }
 

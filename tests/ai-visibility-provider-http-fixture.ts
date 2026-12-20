@@ -36,6 +36,7 @@ const routerRequest = z.object({
   tools: z.array(z.unknown()).optional(),
 });
 const dataforseoRequest = z.tuple([z.object({ keyword: z.string() })]);
+let collectionCalls = 0;
 
 createServer(async (req, res) => {
   function json(data: unknown, statusCode = 200) {
@@ -45,10 +46,21 @@ createServer(async (req, res) => {
 
   const path = req.url ?? "";
   if (path === "/health") return json({ ready: true });
-  if (path === "/v3/backlinks/referring_domains/live")
+  if (path === "/usage") return json(collectionCalls);
+  if (
+    path === "/v3/backlinks/referring_domains/live" ||
+    path === "/v3/backlinks/backlinks/live"
+  )
     return json({
       status_code: 20000,
-      tasks: [{ status_code: 20000, cost: 0, result: [] }],
+      tasks: [
+        {
+          status_code: 20000,
+          path: path.split("/").slice(1),
+          cost: 0,
+          result: [],
+        },
+      ],
     });
   const catalog = path.match(/^\/api\/v1\/models\/(.+)\/endpoints$/);
   if (catalog) {
@@ -76,6 +88,7 @@ createServer(async (req, res) => {
     });
   }
 
+  if (req.method === "POST") collectionCalls++;
   let raw = "";
   for await (const chunk of req) raw += chunk;
   const parsed: unknown = raw ? JSON.parse(raw) : null;
@@ -118,6 +131,12 @@ createServer(async (req, res) => {
                       type: "url_citation",
                       url: "https://provider-evidence.example/guide",
                       title: "Evidence",
+                    },
+                    {
+                      type: "url_citation",
+                      url: "https://provider-evidence.example/consulted",
+                      title: "Consulted only",
+                      uncited: true,
                     },
                   ]
                 : [],

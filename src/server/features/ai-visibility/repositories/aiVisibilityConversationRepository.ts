@@ -1,18 +1,10 @@
-import {
-  and,
-  asc,
-  eq,
-  exists,
-  inArray,
-  isNull,
-  ne,
-  notExists,
-  sql,
-} from "drizzle-orm";
+import { expireFollowups } from "./aiVisibilityExpireFollowups";
+import { and, asc, eq, inArray, isNull, ne, notExists, sql } from "drizzle-orm";
 import { chunk } from "remeda";
 import { db } from "@/db";
 import { runBatch } from "@/db/runBatch";
 import {
+  aiWebEvidence,
   aiFollowups,
   aiFollowupSources,
   aiFollowupOperations,
@@ -20,7 +12,11 @@ import {
   aiRuns,
   aiTrackers,
 } from "@/db/schema";
-import type { AiSource, DiagnosticApiEngine } from "@/shared/ai-visibility";
+import type {
+  AiSource,
+  AiWebEvidenceItem,
+  DiagnosticApiEngine,
+} from "@/shared/ai-visibility";
 
 type Operation = typeof aiFollowupOperations.$inferSelect;
 type Followup = typeof aiFollowups.$inferSelect;
@@ -275,7 +271,11 @@ async function saveFollowup(
   id: string,
   patch: Partial<Followup>,
   sources?: AiSource[],
-  operation?: { step: number; patch: Partial<Operation> },
+  operation?: {
+    step: number;
+    patch: Partial<Operation>;
+    consulted?: AiWebEvidenceItem[];
+  },
   originalFailure?: string,
 ) {
   await runBatch((tx) => [
@@ -297,6 +297,27 @@ async function saveFollowup(
           tx
             .delete(aiFollowupSources)
             .where(eq(aiFollowupSources.observationId, id)),
+        ]
+      : []),
+    ...(operation?.consulted
+      ? [
+          tx
+            .delete(aiWebEvidence)
+            .where(
+              and(
+                eq(aiWebEvidence.observationId, id),
+                eq(aiWebEvidence.kind, "followup_search_results"),
+              ),
+            ),
+          ...chunk(operation.consulted, 20).map((batch) =>
+            tx.insert(aiWebEvidence).values(
+              batch.map((item) => ({
+                observationId: id,
+                kind: "followup_search_results" as const,
+                ...item,
+              })),
+            ),
+          ),
         ]
       : []),
     ...chunk(sources ?? [], 16).map((batch) =>
@@ -341,63 +362,6 @@ async function saveFollowup(
         ),
       ),
   ]);
-}
-
-async function expireFollowups(scope: "run" | "legacy", id: string) {
-  await runBatch((tx) => {
-    const pending = eq(aiFollowups.status, "pending");
-    const ids = tx
-      .select({ id: aiObservations.id })
-      .from(aiObservations)
-      .where(
-        eq(scope === "run" ? aiObservations.runId : aiObservations.id, id),
-      );
-    const unresolved = exists(
-      tx
-        .select({ step: aiFollowupOperations.step })
-        .from(aiFollowupOperations)
-        .where(
-          and(
-            eq(aiFollowupOperations.observationId, aiFollowups.observationId),
-            isNull(aiFollowupOperations.finalizedAt),
-          ),
-        ),
-    );
-    const closeFollowups = tx
-      .update(aiFollowups)
-      .set({
-        status: sql`case when ${unresolved} then 'reconciliation_required' else 'unavailable' end`,
-        error: sql`case when ${unresolved} then 'The provider did not confirm delivery. Usage is unknown.' else 'The conversation ended before the explanation was collected.' end`,
-      })
-      .where(and(inArray(aiFollowups.observationId, ids), pending));
-    const pendingIds = tx
-      .select({ id: aiFollowups.observationId })
-      .from(aiFollowups)
-      .where(and(inArray(aiFollowups.observationId, ids), pending));
-    const clearIds = scope === "run" ? ids : pendingIds;
-    const clearContinuations = tx
-      .update(aiFollowupOperations)
-      .set({ continuationToken: null, contextJson: null })
-      .where(inArray(aiFollowupOperations.observationId, clearIds));
-
-    // The scoped selection requires a pending follow-up, so clear its private
-    // continuation before changing its status in the same transaction.
-    if (scope === "legacy") return [clearContinuations, closeFollowups];
-    return [
-      tx
-        .update(aiObservations)
-        .set({ status: "failed", error: "UPSTREAM_UNAVAILABLE" })
-        .where(
-          and(
-            eq(aiObservations.runId, id),
-            inArray(aiObservations.engine, ["gemini_api", "openai_api"]),
-            eq(aiObservations.status, "pending"),
-          ),
-        ),
-      closeFollowups,
-      clearContinuations,
-    ];
-  });
 }
 
 export const AiVisibilityConversationRepository = {

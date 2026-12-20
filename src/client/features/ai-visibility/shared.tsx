@@ -1,3 +1,4 @@
+import { z } from "zod";
 import {
   AI_ENGINE_LABELS,
   type DiagnosticApiEngine,
@@ -27,7 +28,7 @@ export const aiVisibilityKey = (projectId: string) => [
   projectId,
 ];
 
-const isRunPending = (run: AiRun | null | undefined) =>
+export const isRunPending = (run: AiRun | null | undefined) =>
   run?.status === "running" || run?.status === "queued";
 
 export const aiTrackerQueryOptions = (projectId: string) =>
@@ -80,7 +81,10 @@ type AiTrendDays = 7 | 28 | 90;
 /** Long enough to show a trend on a weekly schedule. */
 export const DEFAULT_AI_TREND_DAYS: AiTrendDays = 28;
 
-export type AiTrackingSurface = "web" | DiagnosticApiEngine;
+export const trackingSurfaceSchema = aiEngineSchema
+  .extract(["gemini_api", "openai_api"])
+  .or(z.literal("web"));
+export type AiTrackingSurface = z.infer<typeof trackingSurfaceSchema>;
 
 export function aiTrackingSurfaces(
   tracker: AiTrackerState["tracker"],
@@ -128,22 +132,16 @@ export const aiTrendQueryOptions = (
 export const aiRunResultsQueryOptions = (
   projectId: string,
   runId: string | undefined,
-  apiEngine?: DiagnosticApiEngine,
 ) =>
   queryOptions({
-    queryKey: [
-      ...aiVisibilityKey(projectId),
-      "results",
-      apiEngine ?? "all",
-      runId,
-    ],
+    queryKey: [...aiVisibilityKey(projectId), "results", "all", runId],
     queryFn: async () => {
       const result = await getAiVisibilityResults({
         data: {
           projectId,
           runId,
           branded: "all",
-          engines: apiEngine ? [apiEngine] : undefined,
+          engines: aiEngineSchema.options,
         },
       });
       return result.rows;
@@ -279,7 +277,7 @@ export function aiMoney(value: number) {
 }
 
 export function AiRunStatus({ run }: { run: AiRun }) {
-  const pending = run.status === "running" || run.status === "queued";
+  const pending = isRunPending(run);
   return (
     <div
       className="space-y-2 rounded-lg border bg-card px-4 py-3 border-border"

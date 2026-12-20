@@ -126,7 +126,15 @@ export async function persistAnswer(input: {
       ? [
           tx
             .delete(aiWebEvidence)
-            .where(eq(aiWebEvidence.observationId, input.observationId)),
+            .where(
+              and(
+                eq(aiWebEvidence.observationId, input.observationId),
+                inArray(aiWebEvidence.kind, [
+                  "search_results",
+                  "fan_out_queries",
+                ]),
+              ),
+            ),
           ...chunk(webRows, 20).map((rows) =>
             tx.insert(aiWebEvidence).values(rows),
           ),

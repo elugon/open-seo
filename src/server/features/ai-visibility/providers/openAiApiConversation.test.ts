@@ -38,6 +38,7 @@ const original = {
           url: "https://example.com/guide",
           title: "Guide",
         },
+        { type: "url_citation", url: "https://consulted.test/", uncited: true },
       ],
     },
   ],
@@ -143,7 +144,10 @@ describe("OpenAI API conversation", () => {
       provider,
       nativeSearchUsed: true,
       costUsd: 0.01091375,
-      answer: { citations: [{ url: "https://example.com/guide" }] },
+      answer: {
+        citations: [{ url: "https://example.com/guide" }],
+        consultedSources: [{ url: "https://consulted.test/" }],
+      },
     });
     const secondInput = {
       access,

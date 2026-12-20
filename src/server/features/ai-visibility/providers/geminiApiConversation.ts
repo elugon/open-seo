@@ -301,7 +301,7 @@ export async function startGeminiApiConversation(input: {
       input.prompt,
       instructions,
     );
-  const response = await generateOpenRouterResponse(input.access, engine, {
+  const response = await generateOpenRouterResponse(input.access, engine, 1, {
     ...fields,
     instructions,
     input: [{ role: "user", content: input.prompt }],
@@ -368,7 +368,7 @@ export async function continueGeminiApiConversation(input: {
     continuationLimits(input.price?.representativeDiagnostic).replayBytes,
   );
   if (!context) throw new ConversationProviderError("rejected");
-  const response = await generateOpenRouterResponse(input.access, engine, {
+  const response = await generateOpenRouterResponse(input.access, engine, 2, {
     ...fields,
     instructions,
     input: [

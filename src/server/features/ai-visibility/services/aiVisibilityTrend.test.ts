@@ -37,6 +37,7 @@ function answer(
     engine: "chatgpt",
     branded: false,
     methodology: null,
+    searchResultsStatus: null,
     status: "completed",
     hasAnswer: 1,
     brandName: "OpenSEO",
@@ -127,6 +128,39 @@ describe("loadAiTrend", () => {
       expect(apiTrend.mentions).toMatchObject({ current: 0, previous: 100 });
     },
   );
+
+  it.each(["gemini_api", "openai_api"] as const)(
+    "does not compare legacy %s citations with captures distinguishing consulted sources",
+    async (engine) => {
+      const api = { engine, methodology: "openrouter" } satisfies Partial<Row>;
+      mocks.listTrendRuns.mockResolvedValue([run("old", 10), run("new", 1)]);
+      mocks.getTrendObservations.mockResolvedValue([
+        answer("old", "a", true, { ...api, cited: true }),
+        answer("new", "a", true, { ...api, searchResultsStatus: "provided" }),
+      ]);
+      const trend = await loadAiTrend({ ...input, engines: [engine] });
+      expect(trend.comparison).toBe("scope_changed");
+      expect(trend.citations).toMatchObject({
+        current: 0,
+        previous: null,
+        change: null,
+        matchedCells: 0,
+      });
+    },
+  );
+
+  it("keeps web trends comparable when only search result availability changes", async () => {
+    mocks.listTrendRuns.mockResolvedValue([run("old", 10), run("new", 1)]);
+    mocks.getTrendObservations.mockResolvedValue([
+      answer("old", "a", true, { searchResultsStatus: "absent" }),
+      answer("new", "a", true, {
+        searchResultsStatus: "provided",
+        cited: true,
+      }),
+    ]);
+    const trend = await loadAiTrend(input);
+    expect(trend.citations.change).toBe(100);
+  });
 
   it("excludes runs without observations for the selected engine", async () => {
     mocks.listTrendRuns.mockResolvedValue([run("old", 10), run("new", 1)]);

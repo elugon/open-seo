@@ -17,7 +17,7 @@ import {
   type RunRow,
 } from "../repositories/AiVisibilityRepository";
 import { AiVisibilityConversationRepository as conversations } from "../repositories/aiVisibilityConversationRepository";
-import { saveAiAnswer } from "./aiVisibilityAnswerEvidence";
+import { consultedPages, saveAiAnswer } from "./aiVisibilityAnswerEvidence";
 import { getGeminiApiAccess } from "./aiVisibilityGeminiApiConfig";
 
 type Followup = typeof aiFollowups.$inferSelect;
@@ -256,6 +256,7 @@ export async function collectGeminiApiPair(input: {
       ],
       { operation: accounting, model: reply.model, provider: reply.provider },
     );
+    logStoredEvidence(engine, step, reply);
     if (!reply.answer.answerMarkdown)
       return stop(followup, "The model did not return an initial answer.");
     return true;
@@ -295,6 +296,27 @@ async function saveSecondTurn(
       }),
     },
     completed ? reply.answer.citations : undefined,
-    { step: 2, patch: accounting },
+    {
+      step: 2,
+      patch: accounting,
+      ...(completed &&
+        reply.answer.consultedSources && {
+          consulted: consultedPages(reply.answer.consultedSources),
+        }),
+    },
   );
+  if (completed) logStoredEvidence(engine, 2, reply);
+}
+
+function logStoredEvidence(
+  engine: DiagnosticApiEngine,
+  step: 1 | 2,
+  { answer }: GeminiReply,
+) {
+  console.info("ai-visibility:stored-evidence", {
+    engine,
+    step,
+    citations: answer.citations.length,
+    consulted: answer.consultedSources?.length ?? null,
+  });
 }

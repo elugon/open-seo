@@ -250,11 +250,12 @@ const sources = z.array(
     position: count,
   }),
 );
+const evidenceItems = z
+  .array(z.looseObject({ position: count, value: text, title: nullableText }))
+  .optional();
 const webEvidenceCollection = z.looseObject({
   status: z.enum(["not_collected", "absent", "provided"]),
-  items: z
-    .array(z.looseObject({ position: count, value: text, title: nullableText }))
-    .optional(),
+  items: evidenceItems,
 });
 export const aiAnswerOutput = z.looseObject({
   evidencePage: z.enum(["search_results", "fan_out_queries"]).optional(),
@@ -262,6 +263,7 @@ export const aiAnswerOutput = z.looseObject({
   answerText: nullableText,
   answerMarkdown: nullableText,
   sources,
+  consultedSources: evidenceItems,
   webEvidence: z
     .looseObject({
       search_results: webEvidenceCollection,
@@ -276,6 +278,7 @@ export const aiAnswerOutput = z.looseObject({
       prompt: text,
       answerMarkdown: nullableText,
       sources,
+      consultedSources: evidenceItems,
       collectedAt: nullableText,
       error: nullableText,
       turns: z

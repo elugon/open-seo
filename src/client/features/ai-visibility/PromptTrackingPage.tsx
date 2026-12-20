@@ -21,6 +21,7 @@ import {
   type AiTrackerState,
 } from "@/shared/ai-visibility";
 import type { AiTrackerPatch } from "@/types/schemas/ai-visibility";
+import { ExplanationsTab } from "./ExplanationsTab";
 import { PromptList } from "./PromptList";
 import { CompetitorsTab } from "./CompetitorsTab";
 import { CitationsTab } from "./CitationsTab";
@@ -36,6 +37,7 @@ import { TrackingScheduleSummary } from "./TrackingScheduleSummary";
 import { PromptEditor, TrackerPatchReview } from "./TrackerPatchReview";
 import {
   AiQueryError,
+  isRunPending,
   aiVisibilityKey,
   aiTrackingSurfaces,
   useAiRunProgress,
@@ -149,8 +151,7 @@ function PromptTrackingContent({
     onSuccess: (result) => saved(result.state),
     onError: (error) => toast.error(getStandardErrorMessage(error)),
   });
-  const busy =
-    progress.run?.status === "running" || progress.run?.status === "queued";
+  const busy = isRunPending(progress.run);
   // Price Run now on load and again when the active prompts or engines
   // change, so the dialog opens on the current price.
   const engines = state.engines.join();
@@ -273,6 +274,13 @@ function PromptTrackingContent({
                 onReduce={(patch) => reduceTracking.mutate(patch)}
                 onReview={setChange}
                 reducePending={reduceTracking.isPending}
+              />
+            )}
+            {tab === "explanations" && (
+              <ExplanationsTab
+                projectId={projectId}
+                runs={state.recentRuns}
+                currentRun={progress.run}
               />
             )}
             {tab === "competitors" && (

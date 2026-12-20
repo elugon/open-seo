@@ -15,7 +15,7 @@ export type {
   AiTrendComparison,
   AiTrend,
 } from "./ai-visibility-result-types";
-import type { AiSource } from "./ai-visibility-result-types";
+import type { AiSource, AiWebEvidenceItem } from "./ai-visibility-result-types";
 import type { AiScheduleInterval } from "./ai-visibility-schedule";
 export type { AiScheduleInterval } from "./ai-visibility-schedule";
 import type {
@@ -157,6 +157,7 @@ export interface AiFollowup {
   prompt: string;
   answerMarkdown: string | null;
   sources: AiSource[];
+  consultedSources?: AiWebEvidenceItem[];
   collectedAt: string | null;
   error: string | null;
   turns?: {

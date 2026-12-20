@@ -1,6 +1,9 @@
 import { z } from "zod";
 import type { DiagnosticApiEngine } from "@/shared/ai-visibility";
-import { isExpectedGeminiApiIdentity } from "./geminiApiEvidence";
+import {
+  isExpectedGeminiApiIdentity,
+  searchOutputSchema,
+} from "./geminiApiEvidence";
 import type { generateOpenRouterResponse } from "./openRouterConversationTransport";
 
 export const MAX_PROMPT_CHARS = 2_000;
@@ -8,9 +11,6 @@ export const MAX_REPLAY_BYTES = 16_384;
 export const MAX_OPENAI_DIAGNOSTIC_REPLAY_BYTES = 65_536;
 const MAX_FOLLOWUP_BYTES = 3_900;
 
-const searchOutputSchema = z.looseObject({
-  type: z.enum(["web_search_call", "openrouter:web_search"]),
-});
 const completedSearchOutputSchema = searchOutputSchema.extend({
   type: z.literal("web_search_call"),
   status: z.literal("completed"),

@@ -1,7 +1,15 @@
-import type { AiBrand } from "@/shared/ai-visibility";
+import type { AiBrand, AiSource } from "@/shared/ai-visibility";
 import type { ParsedAiAnswer } from "../providers/dataforseoEvidence";
 import { AiVisibilityRepository as repo } from "../repositories/AiVisibilityRepository";
 import { matchAiBrand } from "./aiVisibilityMatching";
+
+export function consultedPages(sources: AiSource[]) {
+  return sources.map(({ url, title, position }) => ({
+    value: url,
+    title,
+    position,
+  }));
+}
 
 /** Saves one answer with its citations and brand results. */
 export async function saveAiAnswer(
@@ -15,7 +23,12 @@ export async function saveAiAnswer(
   await repo.persistAnswer({
     observationId,
     firstConversationTurn,
-    webEvidence: answer.webEvidence,
+    webEvidence: answer.consultedSources
+      ? {
+          search_results: consultedPages(answer.consultedSources),
+          fan_out_queries: null,
+        }
+      : answer.webEvidence,
     values: {
       status: "completed",
       collectedAt: answer.collectedAt ?? new Date().toISOString(),

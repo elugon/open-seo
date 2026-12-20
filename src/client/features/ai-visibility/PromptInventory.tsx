@@ -4,6 +4,7 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import type {
   AiEngine,
+  DiagnosticApiEngine,
   AiObservationRow,
   AiPrompt,
 } from "@/shared/ai-visibility";
@@ -18,6 +19,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/client/components/ui/table";
+import { ExplanationLink, explanationSearch } from "./ExplanationsTab";
 import { PromptActionsMenu } from "./PromptActions";
 import { RenameTopicDialog } from "./RenameTopicDialog";
 import {
@@ -41,6 +43,9 @@ export function PromptInventory({
   brandedFilter,
   engines,
   rows,
+  apiEngine,
+  runId,
+  diagnostics,
   loading,
   scheduled,
   pending,
@@ -56,6 +61,9 @@ export function PromptInventory({
   brandedFilter: BrandedFilter;
   engines: AiEngine[];
   rows: AiObservationRow[] | undefined;
+  apiEngine?: DiagnosticApiEngine;
+  runId?: string;
+  diagnostics?: AiObservationRow[];
   /** The run's answers are still loading; prompts show before their rates. */
   loading: boolean;
   /** Whether the tracker has a schedule; pausing only skips scheduled runs. */
@@ -188,6 +196,16 @@ export function PromptInventory({
                   const promptRows = rows?.filter(
                     (row) => row.promptId === prompt.id,
                   );
+                  const target = {
+                    to: "/p/$projectId/ai-visibility/prompts/$promptId" as const,
+                    params: { projectId, promptId: prompt.id },
+                    search: apiEngine
+                      ? explanationSearch(
+                          { engine: apiEngine, runId },
+                          apiEngine,
+                        )
+                      : {},
+                  };
                   const ready = promptHasResults(prompt, rows);
                   const running =
                     !ready &&
@@ -200,23 +218,14 @@ export function PromptInventory({
                     <TableRow
                       key={prompt.id}
                       className={ready ? "cursor-pointer" : undefined}
-                      onClick={
-                        ready
-                          ? () =>
-                              void navigate({
-                                to: "/p/$projectId/ai-visibility/prompts/$promptId",
-                                params: { projectId, promptId: prompt.id },
-                              })
-                          : undefined
-                      }
+                      onClick={ready ? () => void navigate(target) : undefined}
                     >
                       <TableCell
                         className={cn("min-w-72 py-4 pl-10 first:pl-10", dim)}
                       >
                         {ready ? (
                           <Link
-                            to="/p/$projectId/ai-visibility/prompts/$promptId"
-                            params={{ projectId, promptId: prompt.id }}
+                            {...target}
                             className="whitespace-pre-wrap text-sm font-medium underline-offset-4 hover:text-primary hover:underline"
                             data-ph-mask
                             // The row navigates too; this keeps new-tab clicks to one tab.
@@ -241,6 +250,16 @@ export function PromptInventory({
                               : "Active"}{" "}
                           · {prompt.branded ? "Branded" : "Non-branded"}
                         </p>
+                        {diagnostics
+                          ?.filter((row) => row.promptId === prompt.id)
+                          .map((row) => (
+                            <ExplanationLink
+                              key={row.id}
+                              projectId={projectId}
+                              row={row}
+                              surface={apiEngine}
+                            />
+                          ))}
                       </TableCell>
                       <TableCell className={dim}>
                         <EngineResults engines={engines} rows={promptRows} />

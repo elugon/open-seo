@@ -1,9 +1,12 @@
-import { followupCostUsd } from "./FollowupCostDetails";
-import { useState } from "react";
+import {
+  ANSWER_COMPONENTS,
+  FollowupEvidence,
+  ConsultedSources,
+} from "./FollowupEvidence";
+import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { MARKDOWN_COMPONENTS } from "@/client/components/Markdown";
 import { SafeExternalLink } from "@/client/components/SafeExternalLink";
 import {
   Accordion,
@@ -25,7 +28,6 @@ import {
   aiObservationStatusLabel,
   aiBrandLabel,
   type AiAnswer,
-  type AiFollowup,
 } from "@/shared/ai-visibility";
 import { WebEvidenceList } from "./WebEvidenceList";
 import { DomainFavicon } from "./DomainFavicon";
@@ -40,9 +42,11 @@ import {
 export function AnswerContent({
   projectId,
   observationId,
+  explanation,
 }: {
   projectId: string;
   observationId: string;
+  explanation: boolean;
 }) {
   const query = useQuery({
     queryKey: [...aiVisibilityKey(projectId), "answer", observationId],
@@ -62,18 +66,53 @@ export function AnswerContent({
         }}
       />
     );
-  return <AnswerEvidence answer={query.data} projectId={projectId} />;
+  return (
+    <AnswerEvidence
+      explanation={explanation}
+      answer={query.data}
+      projectId={projectId}
+    />
+  );
 }
 
 function AnswerEvidence({
   answer,
+  explanation,
   projectId,
 }: {
   answer: AiAnswer;
+  explanation: boolean;
   projectId: string;
 }) {
   const [view, setView] = useState("answer");
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (explanation) {
+      heading.current?.focus({ preventScroll: true });
+      heading.current?.scrollIntoView({ block: "start" });
+    }
+  }, [explanation]);
   const citations = answer.sources;
+  const followup =
+    answer.followup || explanation ? (
+      <section className="space-y-4" aria-label="AI explanation">
+        <h3
+          ref={heading}
+          tabIndex={-1}
+          className="scroll-mt-24 text-sm font-semibold"
+        >
+          AI explanation
+        </h3>
+        {answer.followup ? (
+          <FollowupEvidence followup={answer.followup} />
+        ) : (
+          <p role="status">
+            {answer.followupUnavailableReason ??
+              "No explanation was collected for this answer."}
+          </p>
+        )}
+      </section>
+    ) : null;
   const answered = answer.observation.answerStatus === "answered";
   return (
     <div>
@@ -134,6 +173,14 @@ function AnswerEvidence({
           aria-label="AI answer"
           data-ph-mask
         >
+          {explanation && (
+            <>
+              {followup}
+              <h3 className="border-t border-border pt-5 text-sm font-semibold">
+                Original answer
+              </h3>
+            </>
+          )}
           {answer.answerMarkdown ? (
             <ReactMarkdown
               remarkPlugins={[remarkGfm]}
@@ -150,7 +197,13 @@ function AnswerEvidence({
               a negative brand result.
             </p>
           )}
-          {answer.followup && <FollowupEvidence followup={answer.followup} />}
+          {answer.consultedSources && (
+            <ConsultedSources
+              sources={answer.consultedSources}
+              title="Pages consulted for the original answer"
+            />
+          )}
+          {!explanation && followup}
           {answer.webEvidence && (
             <section
               aria-label="ChatGPT web search evidence"
@@ -170,7 +223,7 @@ function AnswerEvidence({
               />
             </section>
           )}
-          {answer.followupUnavailableReason && (
+          {!explanation && answer.followupUnavailableReason && (
             <p className="text-xs text-muted-foreground">
               {answer.followupUnavailableReason}
             </p>
@@ -295,112 +348,3 @@ function AnswerEvidence({
     </div>
   );
 }
-
-const followupStatus: Record<AiFollowup["status"], string> = {
-  pending: "Collecting the follow-up answer.",
-  completed: "No substantive follow-up answer was returned.",
-  unavailable: "The follow-up was unavailable for this collection.",
-  failed: "The follow-up collection failed.",
-  reconciliation_required:
-    "The provider has not confirmed the follow-up outcome.",
-};
-
-function FollowupEvidence({ followup }: { followup: AiFollowup }) {
-  const identity = followup.modelVerification;
-  const original = [identity?.originalModel, identity?.originalProvider]
-    .filter(Boolean)
-    .join(" · ");
-  const second = [identity?.followupModel, identity?.followupProvider]
-    .filter(Boolean)
-    .join(" · ");
-  return (
-    <section
-      className="space-y-4 border-t pt-5 border-border"
-      aria-label="AI explanation"
-    >
-      <h3 className="text-sm font-semibold">AI explanation</h3>
-      {followup.provider === "openrouter" && (
-        <div className="space-y-2 text-sm">
-          <Badge
-            variant={identity?.status === "verified" ? "success" : "secondary"}
-          >
-            {identity?.status === "verified"
-              ? "Same model and provider verified"
-              : "Model identity unverified"}
-          </Badge>
-          {identity && (
-            <dl className="grid gap-1 break-words text-xs text-muted-foreground">
-              <div>
-                <dt className="inline font-medium">Original model</dt>{" "}
-                <dd className="inline">{original || "Unavailable"}</dd>
-              </div>
-              <div>
-                <dt className="inline font-medium">Follow-up model</dt>{" "}
-                <dd className="inline">{second || "Unavailable"}</dd>
-              </div>
-            </dl>
-          )}
-        </div>
-      )}
-      {!!followup.turns?.length && (
-        <dl className="grid gap-1 text-xs text-muted-foreground">
-          {followup.turns.map((turn) => (
-            <div key={turn.step}>
-              <dt className="inline font-medium">
-                {turn.step === 1 ? "Initial turn" : "Follow-up turn"}
-              </dt>{" "}
-              <dd className="inline">
-                {turn.chargeUsd == null
-                  ? `Charge ${turn.status === "pending" ? "pending" : "unconfirmed"}`
-                  : followupCostUsd(turn.chargeUsd)}
-                {turn.nativeSearchUsed === true && " · Native search used"}
-                {turn.observedSearchCountry &&
-                  ` · Search location: ${turn.observedSearchCountry}`}
-              </dd>
-            </div>
-          ))}
-        </dl>
-      )}
-      <blockquote className="whitespace-pre-wrap border-l-2 pl-3 font-medium border-border">
-        {followup.prompt}
-      </blockquote>
-      {followup.answerMarkdown ? (
-        <ReactMarkdown
-          remarkPlugins={[remarkGfm]}
-          components={ANSWER_COMPONENTS}
-        >
-          {followup.answerMarkdown}
-        </ReactMarkdown>
-      ) : (
-        <p className="text-muted-foreground" role="status">
-          {followup.error ?? followupStatus[followup.status]}
-        </p>
-      )}
-      {followup.sources.length > 0 && (
-        <div className="space-y-2">
-          <h4 className="text-xs font-semibold">Follow-up citations</h4>
-          <ol className="list-decimal space-y-2 pl-5">
-            {followup.sources.map((source) => (
-              <li key={source.url}>
-                <SafeExternalLink
-                  url={source.url}
-                  label={source.title || source.url}
-                  className="inline-flex max-w-full items-start gap-1 break-words hover:text-primary hover:underline"
-                />
-              </li>
-            ))}
-          </ol>
-        </div>
-      )}
-    </section>
-  );
-}
-
-const ANSWER_COMPONENTS = {
-  ...MARKDOWN_COMPONENTS,
-  img: ({ alt }: { alt?: string }) => (
-    <span className="text-muted-foreground">
-      {alt ? `[Image: ${alt}]` : "[Image]"}
-    </span>
-  ),
-};

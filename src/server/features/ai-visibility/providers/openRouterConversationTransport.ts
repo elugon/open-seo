@@ -107,6 +107,7 @@ export async function getOpenRouterGenerationCharge(
 export async function generateOpenRouterResponse(
   access: OpenRouterAccess,
   engine: DiagnosticApiEngine,
+  step: 1 | 2,
   request: object,
 ) {
   if (!isGeminiApiAccess(access))
@@ -115,6 +116,8 @@ export async function generateOpenRouterResponse(
   const result = readGeminiApiResponse(
     await fetchOpenRouterJson(`${OPENROUTER}/responses`, key, request),
     engine,
+    step,
+    "responses",
   );
   if (!result) throw new ConversationProviderError("ambiguous");
   const { receipt, costUsd } = result.reply;

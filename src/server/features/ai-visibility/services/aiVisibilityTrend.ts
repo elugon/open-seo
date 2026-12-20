@@ -1,4 +1,5 @@
 import { groupByProp } from "remeda";
+import { hasApiSourceCapture } from "./aiVisibilitySourceCapture";
 import { aiEngineIsDiagnosticApi } from "@/shared/ai-visibility";
 import type {
   AiEngine,
@@ -83,6 +84,8 @@ function cellKey(
     row.brandName,
     row.brandDomain,
     row.methodology,
+    // Legacy OpenRouter captures could count consulted pages as citations.
+    hasApiSourceCapture(row),
   ].join("|");
 }
 

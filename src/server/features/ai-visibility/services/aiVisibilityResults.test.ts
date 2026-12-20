@@ -12,7 +12,11 @@ import {
 } from "./aiVisibilityResults";
 import { exportAiData } from "./aiVisibilityExport";
 import { getTrendObservations } from "../repositories/aiVisibilityTrendRepository";
-import { projectId, seedRun } from "./aiVisibilityResultsTestFixture";
+import {
+  projectId,
+  seedRun,
+  seedFollowup,
+} from "./aiVisibilityResultsTestFixture";
 
 const { testDb } = await vi.hoisted(async () => {
   const { createAiVisibilityTestDb } = await import("../aiVisibilityTestDb");
@@ -25,19 +29,6 @@ vi.mock("cloudflare:workers", () => ({
 vi.mock("@/db", () => ({ db: testDb.db }));
 vi.mock("@/db/runBatch", () => ({ runBatch: testDb.runBatch }));
 
-async function seedFollowup(observationId: string, markdown: string | null) {
-  await testDb.client.execute({
-    sql: "UPDATE ai_observations SET methodology = 'brightdata' WHERE id = ?",
-    args: [observationId],
-  });
-  await testDb.client.execute({
-    sql: `INSERT INTO ai_followups
-          (observation_id, prompt, version, brand_name, brand_domain, price_micros, status, answer_markdown)
-          VALUES (?, 'What would you say about OpenSEO?', 1, 'OpenSEO', 'openseo.so', 100, ?, ?)`,
-    args: [observationId, markdown ? "completed" : "pending", markdown],
-  });
-}
-
 const query = { projectId, branded: "all" as const, limit: 25 };
 
 beforeEach(() => testDb.seedProject());
@@ -48,7 +39,7 @@ describe("AI visibility results", () => {
     const observationId = `${runId}:prompt-0`;
     const followupPrompt = "What would you say about OpenSEO?";
     const followupMarkdown = `${"Follow-up evidence. ".repeat(1_275)}End.`;
-    await seedFollowup(observationId, followupMarkdown);
+    await seedFollowup(testDb.client, observationId, followupMarkdown);
     await testDb.client.execute({
       sql: `INSERT INTO ai_followup_sources (id, observation_id, url, domain, position)
             VALUES ('source', ?, 'https://openseo.so/', 'openseo.so', 1)`,
@@ -124,6 +115,7 @@ describe("AI visibility results", () => {
       for (const [index, chargeMicros] of chargesMicros.entries()) {
         const observationId = `${runId}:prompt-${index}`;
         await seedFollowup(
+          testDb.client,
           observationId,
           chargeMicros === null ? null : "Stored explanation",
         );
@@ -151,14 +143,16 @@ describe("AI visibility results", () => {
 
       await exportAiData({ ...input, format: "csv" }, "https://app.openseo.so");
       const [header, row] = r2Put.mock.calls[1][1].split("\r\n");
-      expect(header.split(",").slice(-5)).toEqual([
+      const columns = header.split(",");
+      const start = columns.indexOf('"run_legacy_provider_estimated_usd"');
+      expect(columns.slice(start, start + 5)).toEqual([
         '"run_legacy_provider_estimated_usd"',
         '"run_legacy_provider_equivalent_usd"',
         '"run_legacy_provider_confirmed_charge_usd"',
         '"run_legacy_provider_unknown_operations"',
         '"run_legacy_provider_confirmed_subtotal_usd"',
       ]);
-      expect(row.split(",").slice(-5)).toEqual([
+      expect(row.split(",").slice(start, start + 5)).toEqual([
         `"${usage.estimatedUsd}"`,
         `"${usage.equivalentUsd}"`,
         `"${usage.confirmedChargeUsd ?? ""}"`,
@@ -174,7 +168,7 @@ describe("AI visibility results", () => {
     const explanation = markdown.replace("x😀b", "😀bc");
     const runId = await seedRun("baseline", [{ markdown }]);
     const observationId = `${runId}:prompt-0`;
-    await seedFollowup(observationId, explanation);
+    await seedFollowup(testDb.client, observationId, explanation);
     expect(await loadAiAnswer({ projectId, observationId })).toMatchObject({
       answerText: `${prefix}x`,
       followup: { answerMarkdown: `${prefix}😀` },
@@ -206,7 +200,7 @@ describe("AI visibility results", () => {
   it("rejects a cursor when a pending follow-up appears between pages", async () => {
     const runId = await seedRun("baseline", [{ markdown: "x".repeat(30_000) }]);
     const observationId = `${runId}:prompt-0`;
-    await seedFollowup(observationId, null);
+    await seedFollowup(testDb.client, observationId, null);
     const first = await loadAiAnswer({ projectId, observationId });
     expect(first.nextCursor).toBeTruthy();
 
