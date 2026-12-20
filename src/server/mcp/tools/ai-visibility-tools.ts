@@ -69,7 +69,10 @@ function defineAiTool<
     // Parsed against `output` below; loose output objects add an index
     // signature that the service's DTO interfaces do not declare.
   ) => Promise<unknown>;
-  summarize: (data: z.infer<Output>) => string;
+  summarize: (
+    data: z.infer<Output>,
+    args: z.infer<z.ZodObject<Shape>>,
+  ) => string;
 }) {
   return {
     name: options.name,
@@ -109,7 +112,7 @@ function defineAiTool<
           return mcpResponse({
             // Some MCP clients expose only text content to the model. Keep
             // the same validated public evidence and recovery IDs in both forms.
-            text: `${options.summarize(data)}\n${meta.url}\n${JSON.stringify({ status: "success", data })}`,
+            text: `${options.summarize(data, args)}\n${meta.url}\n${JSON.stringify({ status: "success", data })}`,
             meta,
             structuredContent: { status: "success" as const, data },
           });
@@ -211,7 +214,7 @@ export const getAiVisibilityTrackerTool = defineAiTool({
   description:
     "Read a project's AI visibility tracking setup: topics, exact prompts, the brand and competitors answers are matched against, engine and country capabilities, follow-up availability and cost cap, and recent runs including manual checks, newest first. Pass nextBeforeRunId as beforeRunId for older runs until null. Returns configured=false when no tracker exists. Uses no credits and never starts a check. To change the setup, use save_ai_visibility_tracker; for a run's findings, use get_ai_visibility_results.",
   execute: (s, a) => s.getTracker(a),
-  summarize: (d) =>
+  summarize: (d, { beforeRunId }) =>
     (d.configured
       ? `AI tracking is ${d.tracker?.enabled ? "enabled" : "paused"}: ${d.prompts.filter((p) => !p.archived && !p.paused).length} active prompts across ${d.engines.length} engines.`
       : "AI tracking is not configured.") +
@@ -222,7 +225,7 @@ export const getAiVisibilityTrackerTool = defineAiTool({
     (d.tracker?.openaiApiEnabled
       ? " OpenAI API conversations via OpenRouter are enabled."
       : "") +
-    trackerNextStep(d),
+    trackerNextStep(d, beforeRunId),
 });
 
 export const saveAiVisibilityTrackerTool = defineAiTool({

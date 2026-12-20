@@ -77,18 +77,21 @@ export function PromptAnalysis({
       executions.find(({ observation }) => observation.id === id)?.observation,
     );
   const linked = !!(engine || runId || explanation);
-  const selected = linked
-    ? executions.find(
+  const candidates = linked
+    ? executions.filter(
         ({ observation }) =>
-          observation.runId === runId && observation.engine === engine,
+          observation.runId === runId &&
+          (engine === undefined || observation.engine === engine),
       )
-    : (executions.find(
-        (execution) =>
-          !aiEngineIsDiagnosticApi(execution.observation.engine) &&
-          answered(execution),
-      ) ??
-      executions.find(answered) ??
-      executions[0]);
+    : executions;
+  const selected =
+    candidates.find(
+      (execution) =>
+        !aiEngineIsDiagnosticApi(execution.observation.engine) &&
+        answered(execution),
+    ) ??
+    candidates.find(answered) ??
+    candidates[0];
   const summaries = summarizeAiBrands(
     executions
       .map(({ observation }) => observation)

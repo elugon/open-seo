@@ -146,6 +146,17 @@ test("rejects reactivating retired web conversations and quotes DataForSEO", asy
   });
 });
 
+test("MCP reports the end of history without suggesting a paid check", async () => {
+  const page = await ownerCall("get_ai_visibility_tracker", {
+    beforeRunId: runId,
+  });
+  expect(page.structuredContent).toMatchObject({
+    data: { recentRuns: [], nextBeforeRunId: null },
+  });
+  expect(page.text).toContain("No earlier runs");
+  expect(page.text).not.toMatch(/No answers yet|run_ai_visibility_check/);
+});
+
 test("MCP reports diagnostic status and usage separately from original answers", async () => {
   const run = await ownerCall("get_ai_visibility_run", { runId });
   expect(run.structuredContent).toMatchObject({
@@ -253,6 +264,10 @@ test("authenticated prompt page displays the same two turns and citations as MCP
     const page = await context.newPage();
     await page.goto(`/p/${projectId}/ai-visibility/prompts/${promptId}`);
     await expect(page.getByRole("heading", { name: prompt })).toBeVisible();
+    await page.goto(
+      `/p/${projectId}/ai-visibility/prompts/${promptId}?runId=${runId}`,
+    );
+    await expect(page.getByText(/^Original answer from /)).toBeVisible();
     for (const { id, label, provider, engine } of engines) {
       const result = await ownerCall("get_ai_visibility_answer", {
         observationId: id,

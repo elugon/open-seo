@@ -130,16 +130,23 @@ describe("loadAiTrend", () => {
   );
 
   it.each(["gemini_api", "openai_api"] as const)(
-    "does not compare legacy %s citations with captures distinguishing consulted sources",
+    "compares %s mentions but not citations across source capture changes",
     async (engine) => {
       const api = { engine, methodology: "openrouter" } satisfies Partial<Row>;
       mocks.listTrendRuns.mockResolvedValue([run("old", 10), run("new", 1)]);
       mocks.getTrendObservations.mockResolvedValue([
-        answer("old", "a", true, { ...api, cited: true }),
+        answer("old", "a", false, { ...api, cited: true }),
         answer("new", "a", true, { ...api, searchResultsStatus: "provided" }),
+        answer("new", "added", false, api),
       ]);
       const trend = await loadAiTrend({ ...input, engines: [engine] });
-      expect(trend.comparison).toBe("scope_changed");
+      expect(trend.comparison).toBe("comparable");
+      expect(trend.mentions).toMatchObject({ change: 100, matchedCells: 1 });
+      expect(trend.runs.map((point) => point.mentionRate)).toEqual([0, 100]);
+      expect(trend.engines[0]).toMatchObject({
+        mentions: { change: 100 },
+        citations: { change: null },
+      });
       expect(trend.citations).toMatchObject({
         current: 0,
         previous: null,

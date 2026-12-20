@@ -85,7 +85,11 @@ export function recoveryFor(error: AiVisibilityError, tool: string) {
 }
 
 /** What the agent should do next, from the tracker state it just read. */
-export function trackerNextStep(d: z.infer<typeof aiTrackerOutput>): string {
+export function trackerNextStep(
+  d: z.infer<typeof aiTrackerOutput>,
+  beforeRunId: string | null | undefined,
+): string {
+  if (beforeRunId && !d.recentRuns.length) return " No earlier runs.";
   if (d.brands.length === 0)
     return " This project has no website yet, so tracking can't start: set it with save_project_website_setup or in the project's settings.";
   if (!d.configured)
