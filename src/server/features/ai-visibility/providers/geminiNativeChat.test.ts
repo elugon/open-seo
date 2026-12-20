@@ -230,6 +230,30 @@ it("does not attest native search using an orchestration counter and citations a
   });
 });
 
+it("keeps uncited chat annotations out of the replay citation list", async () => {
+  const page = { ...citation.url_citation, uncited: true };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValueOnce(
+      response(
+        {
+          content: text,
+          annotations: [{ ...citation, url_citation: page }],
+        },
+        nativeSearch,
+        1,
+      ),
+    ),
+  );
+  const first = await startGeminiApiConversation(representative);
+  expect(first.answer).toMatchObject({
+    citations: [],
+    consultedSources: [{ url: page.url }],
+  });
+  expect(first.continuationContext).toBeTruthy();
+  expect(first.continuationContext).not.toContain(page.url);
+});
+
 it("does not mistake prose URLs for citations or publish an explanation that used search", async () => {
   const fetch = vi
     .fn<typeof globalThis.fetch>()

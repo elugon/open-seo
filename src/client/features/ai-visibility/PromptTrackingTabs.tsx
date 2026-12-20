@@ -8,6 +8,10 @@ export const PROMPT_TRACKING_TABS = [
     label: "Prompts",
   },
   {
+    value: "explanations",
+    label: "Explanations",
+  },
+  {
     value: "competitors",
     label: "Competitors",
   },
@@ -26,7 +30,7 @@ export function PromptTrackingTabs({
   projectId: string;
   tab: PromptTrackingTab;
 }) {
-  const navigate = useNavigate();
+  const navigate = useNavigate({ from: "/p/$projectId/ai-visibility/" });
   return (
     <div className="border-t border-border">
       <DataTableTabs
@@ -41,9 +45,10 @@ export function PromptTrackingTabs({
               params: { projectId },
               // Like other tabbed pages, Back leaves the page.
               replace: true,
-              search: {
+              search: (prev) => ({
+                surface: prev.surface,
                 tab: next.value === "prompts" ? undefined : next.value,
-              },
+              }),
             });
         }}
       >

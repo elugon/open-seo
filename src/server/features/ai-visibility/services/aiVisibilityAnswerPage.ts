@@ -4,9 +4,14 @@ import { AiVisibilityError } from "./aiVisibilityErrors";
 const ANSWER_LIMIT = 24_000;
 const CONVERSATION_ANSWER_LIMIT = 8_000;
 
-async function revisionFor(answer: AiAnswer) {
+async function revisionFor(answer: AiAnswer, splitSources: boolean) {
   const text = JSON.stringify([
-    "unicode-page-v1",
+    "unicode-page-v2",
+    splitSources,
+    answer.sources,
+    answer.consultedSources,
+    answer.followup?.sources,
+    answer.followup?.consultedSources,
     answer.observation.id,
     answer.answerMarkdown,
     answer.answerText,
@@ -48,7 +53,7 @@ export async function pageAiAnswer(
   cursor: string | null | undefined,
   maxPageChars: number,
 ): Promise<AiAnswer> {
-  const length = Math.max(
+  const textLength = Math.max(
     answer.answerMarkdown?.length ?? 0,
     answer.answerText?.length ?? 0,
     answer.followup?.answerMarkdown?.length ?? 0,
@@ -56,9 +61,21 @@ export async function pageAiAnswer(
   const limit = answer.followup ? CONVERSATION_ANSWER_LIMIT : ANSWER_LIMIT;
   const fits = (page: AiAnswer) =>
     maxPageChars === Infinity || JSON.stringify(page).length <= maxPageChars;
-  if (!cursor && length <= limit && fits(answer)) return answer;
+  if (!cursor && textLength <= limit && fits(answer)) return answer;
 
-  const revision = await revisionFor(answer);
+  // If sources alone crowd out the text, continue the same cursor through
+  // each ordered list after the text. Ordinary pages retain their metadata.
+  const lists = [
+    answer.sources,
+    answer.consultedSources,
+    answer.followup?.sources,
+    answer.followup?.consultedSources,
+  ];
+  const splitSources = JSON.stringify(lists).length > maxPageChars / 2;
+  const length =
+    textLength +
+    (splitSources ? lists.reduce((n, list) => n + (list?.length ?? 0), 0) : 0);
+  const revision = await revisionFor(answer, splitSources);
   const [offset, expectedRevision] = cursor?.split(".") ?? [];
   const start = Number(offset ?? 0);
   if (
@@ -72,15 +89,32 @@ export async function pageAiAnswer(
     );
 
   const pageAt = (end: number): AiAnswer => {
+    let base = textLength;
+    function sliceList<T>(list: T[]) {
+      if (!splitSources) return list;
+      const listStart = base;
+      base += list.length;
+      return list.slice(
+        Math.max(0, start - listStart),
+        Math.max(0, end - listStart),
+      );
+    }
     const textStart = textBoundary(answer.answerText, start);
     const textEnd = textBoundary(answer.answerText, end);
     return {
       ...answer,
+      sources: sliceList(answer.sources),
+      consultedSources:
+        answer.consultedSources && sliceList(answer.consultedSources),
       answerText: answer.answerText?.slice(textStart, textEnd) ?? null,
       answerMarkdown: textSlice(answer.answerMarkdown, start, end),
       ...(answer.followup && {
         followup: {
           ...answer.followup,
+          sources: sliceList(answer.followup.sources),
+          consultedSources:
+            answer.followup.consultedSources &&
+            sliceList(answer.followup.consultedSources),
           answerMarkdown: textSlice(answer.followup.answerMarkdown, start, end),
         },
       }),
@@ -103,10 +137,10 @@ export async function pageAiAnswer(
 
   const end = Math.min(start + limit, length);
   const preferred = pageAt(end);
-  if (fits(preferred) && (hasText(preferred) || end === length))
+  if (fits(preferred) && (hasText(preferred) || end >= textLength))
     return preferred;
 
-  // Preserve all source metadata. Find a shorter text slice that fits with it.
+  // Find the longest slice that fits without splitting a source or code point.
   let low = start + 1;
   let high = end - 1;
   let page: AiAnswer | undefined;
@@ -114,7 +148,7 @@ export async function pageAiAnswer(
     const middle = Math.floor((low + high) / 2);
     const candidate = pageAt(middle);
     if (fits(candidate)) {
-      if (hasText(candidate)) page = candidate;
+      if (hasText(candidate) || middle > textLength) page = candidate;
       low = middle + 1;
     } else {
       high = middle - 1;

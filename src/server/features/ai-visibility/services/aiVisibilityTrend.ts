@@ -1,4 +1,5 @@
 import { groupByProp } from "remeda";
+import { hasApiSourceCapture } from "./aiVisibilitySourceCapture";
 import { aiEngineIsDiagnosticApi } from "@/shared/ai-visibility";
 import type {
   AiEngine,
@@ -21,16 +22,19 @@ const MIN_COVERAGE = 0.9;
 const DAY_MS = 86_400_000;
 
 type TrendRow = Awaited<ReturnType<typeof getTrendObservations>>[number];
-interface Tally {
-  answers: number;
-  mentions: number;
-  citations: number;
+const measures = ["mentioned", "cited"] as const;
+type Measure = (typeof measures)[number];
+type KeyedRow = Record<Measure, string> & { row: TrendRow };
+type Tally = { answers: number; hits: number };
+type Cells = Map<string, Tally & { engine: AiEngine }>;
+
+function emptyPeriod() {
+  return {
+    mentioned: new Map() as Cells,
+    cited: new Map() as Cells,
+    coverage: emptyCoverage(),
+  };
 }
-interface Cell extends Tally {
-  engine: AiEngine;
-}
-type Cells = Map<string, Cell>;
-type Rate = (tally: Tally) => number | null;
 
 function answered(row: TrendRow) {
   return row.status === "completed" && row.hasAnswer === 1;
@@ -50,32 +54,25 @@ function addCoverage(coverage: AiTrendCoverage, rows: TrendRow[]) {
   }
 }
 
-/** Adds answered rows only: failed or empty collections never count as absent. */
-function addAnswer(tally: Tally, row: TrendRow) {
+function addAnswer(tally: Tally, row: TrendRow, measure: Measure) {
   if (!answered(row)) return;
   tally.answers++;
-  if (row.mentioned) tally.mentions++;
-  if (row.cited) tally.citations++;
+  if (row[measure]) tally.hits++;
 }
 
-function emptyTally(): Tally {
-  return { answers: 0, mentions: 0, citations: 0 };
+function rate({ hits, answers }: Tally) {
+  return answers ? (hits / answers) * 100 : null;
 }
-
-const mentionRate: Rate = (c) =>
-  c.answers ? (c.mentions / c.answers) * 100 : null;
-const citationRate: Rate = (c) =>
-  c.answers ? (c.citations / c.answers) * 100 : null;
 
 /**
  * A cell is one prompt, engine, collection market, own-brand identity and
  * collection method. Changing any of them starts a new cell.
  */
-function cellKey(
+function keyedRow(
   row: TrendRow,
   run: { locationCode: number; languageCode: string },
-) {
-  return [
+): KeyedRow {
+  const key = [
     row.promptId,
     row.engine,
     run.locationCode,
@@ -84,21 +81,17 @@ function cellKey(
     row.brandDomain,
     row.methodology,
   ].join("|");
+  // Legacy OpenRouter captures could count consulted pages as citations.
+  return { row, mentioned: key, cited: `${key}|${hasApiSourceCapture(row)}` };
 }
 
-function rates(cells: Cells, rate: Rate) {
+function rates(cells: Cells) {
   const result = new Map<string, number>();
   for (const [key, cell] of cells) {
     const value = rate(cell);
     if (value !== null) result.set(key, value);
   }
   return result;
-}
-
-/** Cells with a rate in both periods. */
-function matchedKeys(current: Cells, previous: Cells, rate: Rate) {
-  const before = rates(previous, rate);
-  return new Set([...rates(current, rate).keys()].filter((k) => before.has(k)));
 }
 
 function mean(values: number[]) {
@@ -110,16 +103,16 @@ function mean(values: number[]) {
 const round = (value: number | null) =>
   value === null ? null : Math.round(value * 10) / 10;
 
-function metric(current: Cells, previous: Cells, rate: Rate): AiTrendMetric {
-  const now = rates(current, rate);
-  const before = rates(previous, rate);
+function metric(current: Cells, previous: Cells) {
+  const now = rates(current);
+  const before = rates(previous);
   const matched = [...now.keys()].filter((key) => before.has(key));
   // Without matched cells there is no comparison, so current covers every cell.
   const currentValue = matched.length
     ? mean(matched.map((key) => now.get(key) ?? 0))
     : mean([...now.values()]);
   const previousValue = mean(matched.map((key) => before.get(key) ?? 0));
-  return {
+  const value: AiTrendMetric = {
     current: round(currentValue),
     previous: round(previousValue),
     change:
@@ -130,6 +123,7 @@ function metric(current: Cells, previous: Cells, rate: Rate): AiTrendMetric {
     currentCells: now.size,
     previousCells: before.size,
   };
+  return { value, matched: new Set(matched) };
 }
 
 function engineCells(cells: Cells, engine: AiEngine): Cells {
@@ -154,14 +148,12 @@ function comparison(
 }
 
 /** Run rate over the given cells, or over every cell when none match. */
-function runRate(
-  rows: { key: string; row: TrendRow }[],
-  matched: Set<string>,
-  rate: Rate,
-) {
-  const tally = emptyTally();
-  for (const { key, row } of rows)
-    if (!matched.size || matched.has(key)) addAnswer(tally, row);
+function runRate(rows: KeyedRow[], matched: Set<string>, measure: Measure) {
+  const tally = { answers: 0, hits: 0 };
+  for (const entry of rows) {
+    if (!matched.size || matched.has(entry[measure]))
+      addAnswer(tally, entry.row, measure);
+  }
   return round(rate(tally));
 }
 
@@ -180,8 +172,8 @@ export async function loadAiTrend(input: AiTrendInput): Promise<AiTrend> {
     "runId",
   );
   const periods = {
-    current: { cells: new Map() as Cells, coverage: emptyCoverage() },
-    previous: { cells: new Map() as Cells, coverage: emptyCoverage() },
+    current: emptyPeriod(),
+    previous: emptyPeriod(),
   };
   const methodologies = new Set<TrendRow["methodology"]>();
   const runRows = runs.map((run) => {
@@ -200,41 +192,42 @@ export async function loadAiTrend(input: AiTrendInput): Promise<AiTrend> {
       addCoverage(coverage, rows);
       addCoverage(period.coverage, rows);
     }
-    const keyed = rows.map((row) => ({ key: cellKey(row, run), row }));
-    for (const { key, row } of keyed) {
+    const keyed = rows.map((row) => keyedRow(row, run));
+    for (const entry of keyed) {
+      const { row } = entry;
       methodologies.add(row.methodology);
-      const cell = period.cells.get(key) ?? {
-        engine: row.engine,
-        ...emptyTally(),
-      };
-      addAnswer(cell, row);
-      period.cells.set(key, cell);
+      for (const measure of measures) {
+        const cells = period[measure];
+        const key = entry[measure];
+        const cell = cells.get(key) ?? {
+          engine: row.engine,
+          answers: 0,
+          hits: 0,
+        };
+        addAnswer(cell, row, measure);
+        cells.set(key, cell);
+      }
     }
     return { run, coverage, keyed };
   });
   const { current, previous } = periods;
-  const mentions = metric(current.cells, previous.cells, mentionRate);
-  const citations = metric(current.cells, previous.cells, citationRate);
+  const mentions = metric(current.mentioned, previous.mentioned);
+  const citations = metric(current.cited, previous.cited);
   const status = comparison(
     current.coverage,
     previous.coverage,
-    Math.max(mentions.matchedCells, citations.matchedCells),
+    Math.max(mentions.matched.size, citations.matched.size),
   );
   // Rates stay visible in every state; only a fair comparison shows a change.
-  const shown = (value: AiTrendMetric) => ({
+  const shown = ({ value }: ReturnType<typeof metric>) => ({
     ...value,
     change: status === "comparable" ? value.change : null,
   });
   const engines = new Set(
-    [...current.cells.values(), ...previous.cells.values()].map(
+    [...current.mentioned.values(), ...previous.mentioned.values()].map(
       (cell) => cell.engine,
     ),
   );
-  // The chart uses the same matched cells as the comparison.
-  const matched = {
-    mention: matchedKeys(current.cells, previous.cells, mentionRate),
-    citation: matchedKeys(current.cells, previous.cells, citationRate),
-  };
   return {
     days: input.days,
     comparison: status,
@@ -250,12 +243,17 @@ export async function loadAiTrend(input: AiTrendInput): Promise<AiTrend> {
     engines: aiEngineSchema.options
       .filter((engine) => engines.has(engine))
       .map((engine) => {
-        const now = engineCells(current.cells, engine);
-        const before = engineCells(previous.cells, engine);
+        const forEngine = (measure: Measure) =>
+          shown(
+            metric(
+              engineCells(current[measure], engine),
+              engineCells(previous[measure], engine),
+            ),
+          );
         return {
           engine,
-          mentions: shown(metric(now, before, mentionRate)),
-          citations: shown(metric(now, before, citationRate)),
+          mentions: forEngine("mentioned"),
+          citations: forEngine("cited"),
         };
       }),
     runs: runRows
@@ -263,8 +261,8 @@ export async function loadAiTrend(input: AiTrendInput): Promise<AiTrend> {
       .map(({ run, coverage, keyed }) => ({
         runId: run.id,
         createdAt: run.createdAt,
-        mentionRate: runRate(keyed, matched.mention, mentionRate),
-        citationRate: runRate(keyed, matched.citation, citationRate),
+        mentionRate: runRate(keyed, mentions.matched, "mentioned"),
+        citationRate: runRate(keyed, citations.matched, "cited"),
         coverage,
       })),
   };

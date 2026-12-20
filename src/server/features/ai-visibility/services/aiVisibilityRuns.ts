@@ -36,7 +36,7 @@ import { ownBrandName, type AiRun } from "@/shared/ai-visibility";
 import type { RunAiCheckInput } from "@/types/schemas/ai-visibility";
 import { requireConfiguration } from "./aiVisibilityMutation";
 import { aiPromptIsBranded } from "./aiVisibilityMatching";
-import { aiRunView } from "./aiVisibilityResults";
+import { aiRunView } from "./aiVisibilityResultSet";
 import { hasDataforseoAccess } from "@/server/lib/provider-access";
 import {
   isWorkflowActive,

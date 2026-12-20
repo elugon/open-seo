@@ -1,18 +1,14 @@
+import { hasApiSourceCapture } from "./aiVisibilitySourceCapture";
+import { sha256Hex } from "@/server/lib/audit/ids";
 import { groupByProp, sort } from "remeda";
-import {
-  aiAnswerCoverage,
-  summarizeAiBrands,
-} from "@/shared/ai-visibility-results";
-import { aiEngineIsDiagnosticApi } from "@/shared/ai-visibility";
+import { loadAiResultSet } from "./aiVisibilityResultSet";
 import type {
   AiAnswer,
   AiFollowup,
   AiResults,
-  AiRun,
   AiSourceRow,
   AiSources,
   AiWebEvidenceKind,
-  AiWebEvidenceItem,
 } from "@/shared/ai-visibility";
 import type {
   AiPageResultsInput,
@@ -21,7 +17,6 @@ import type {
 } from "@/types/schemas/ai-visibility";
 import {
   AiVisibilityRepository as repo,
-  type ObservationRow,
   type RunRow,
 } from "../repositories/AiVisibilityRepository";
 import type { ObservationWithPrompt } from "../repositories/AiVisibilityRepository";
@@ -29,6 +24,8 @@ import { markdownToText } from "../providers/dataforseoEvidence";
 import { AiVisibilityError } from "./aiVisibilityErrors";
 import {
   loadWebEvidencePage,
+  evidenceItems,
+  type StoredWebItem,
   webEvidenceView,
 } from "./aiVisibilityWebEvidence";
 import {
@@ -46,123 +43,6 @@ import {
   aiMentionSpans,
   ownedAiDomain,
 } from "./aiVisibilityMatching";
-
-function runObservationCounts(observations: Pick<ObservationRow, "status">[]) {
-  const completed = observations.filter((o) => o.status === "completed").length;
-  const failed = observations.filter((o) => o.status === "failed").length;
-  return {
-    expected: observations.length,
-    completed,
-    failed,
-    pending: observations.length - completed - failed,
-  };
-}
-
-export function aiRunView(
-  run: RunRow,
-  observations: Pick<ObservationRow, "status" | "engine">[],
-): AiRun {
-  const web = observations.filter(
-    ({ engine }) => !aiEngineIsDiagnosticApi(engine),
-  );
-  return {
-    id: run.id,
-    status: run.status,
-    trigger: run.trigger,
-    ...runObservationCounts(observations),
-    web: runObservationCounts(web),
-    createdAt: run.createdAt,
-    completedAt: run.completedAt,
-    // Manual and baseline runs collect live answers, which arrive within seconds.
-    pollAfterSeconds: run.trigger === "scheduled" ? 20 : 5,
-  };
-}
-
-async function loadAiResultSet(
-  rawInput: Omit<AiResultsInput, "cursor" | "limit">,
-  { includeDiagnosticApi = false } = {},
-) {
-  const input = {
-    ...rawInput,
-    runId: rawInput.runId ?? undefined,
-    topic: rawInput.topic ?? undefined,
-    engines: rawInput.engines ?? undefined,
-    promptId: rawInput.promptId ?? undefined,
-  };
-  if (input.includeHistory && !input.promptId)
-    throw new AiVisibilityError(
-      "PROMPT_REQUIRED",
-      "Provide promptId when requesting answer history.",
-    );
-  const runs = await repo.listRuns(
-    input.projectId,
-    input.includeHistory ? 50 : 20,
-  );
-  let run = input.runId
-    ? await repo.getRun(input.projectId, input.runId)
-    : await repo.getLatestScheduledRun(input.projectId);
-  if (input.runId && !run)
-    throw new AiVisibilityError(
-      "RUN_NOT_FOUND",
-      "This run is not available in the selected project.",
-    );
-  if (input.includeHistory && !input.runId) run = runs[0] ?? null;
-  const runIds =
-    input.includeHistory && !input.runId
-      ? runs.map((r) => r.id)
-      : run
-        ? [run.id]
-        : [];
-  const observations = await repo.getObservations(runIds, input.promptId);
-  const scoped = observations.filter(
-    (o) =>
-      (!input.topic || o.topic === input.topic) &&
-      (input.engines
-        ? input.engines.includes(o.engine)
-        : includeDiagnosticApi || !aiEngineIsDiagnosticApi(o.engine)) &&
-      (input.branded === "all" ||
-        (input.branded === "branded" ? o.branded : !o.branded)),
-  );
-  const evidence = await repo.getEvidence(scoped.map((o) => o.id));
-  const rows = aiObservationRows(scoped, evidence);
-  // A gap: a competitor appears where your brand is neither named nor cited.
-  const filtered = input.competitorGap
-    ? rows.filter((row) => {
-        const own = row.brands.find((b) => b.own);
-        return (
-          !!own &&
-          !own.mentioned &&
-          !own.cited &&
-          row.brands.some((b) => !b.own && (b.mentioned || b.cited))
-        );
-      })
-    : rows;
-  const result = {
-    runId: run?.id ?? null,
-    run: run
-      ? aiRunView(
-          run,
-          observations.filter((o) => o.runId === run.id),
-        )
-      : null,
-    rows: filtered,
-    totalCount: filtered.length,
-    summaries: summarizeAiBrands(filtered),
-    coverage: aiAnswerCoverage(
-      includeDiagnosticApi && !input.engines
-        ? rows.filter((row) => !aiEngineIsDiagnosticApi(row.engine))
-        : rows,
-    ),
-    appliedFilters: {
-      topic: input.topic,
-      engines: input.engines,
-      competitorGap: input.competitorGap,
-      branded: input.branded,
-    },
-    truncated: input.includeHistory && runs.length === 50,
-  };
-  return { result, runs, run, observations: scoped, evidence };
-}
 
 function resultPage(
   result: Awaited<ReturnType<typeof loadAiResultSet>>["result"],
@@ -230,28 +110,111 @@ export async function loadAiAnswer(
       input.cursor,
       maxPageChars,
     );
-  const [evidence, followups] = await Promise.all([
+  const [evidence, followups, webItems] = await Promise.all([
     repo.getEvidence(ids),
     getConversationDetails(ids),
+    hasApiSourceCapture(observation) ? repo.getWebEvidence(ids) : undefined,
   ]);
   const answer = answerView(
     observation,
     run,
     evidence,
     followups.get(observation.id),
+    webItems,
   );
   return full ? answer : pageAiAnswer(answer, input.cursor, maxPageChars);
 }
 
+/** Bound the *serialized* page, including source metadata. A single oversized
+ * answer remains addressable through the individual paginated answer tool. */
+export async function loadAiEvidenceBatch(
+  input: AiResultsInput,
+  budget: number,
+) {
+  if (!input.runId || input.includeHistory)
+    throw new AiVisibilityError(
+      "RUN_REQUIRED",
+      "For includeAnswers, specify a single runId and omit includeHistory.",
+    );
+  const set = await loadAiResultSet(input);
+  const { result } = set;
+  const [offset, expected] = input.cursor?.split(".") ?? [];
+  const start = Number(offset ?? 0);
+  const candidates = result.rows.slice(start, start + input.limit);
+  const { answers, result: withCosts } = await fullAnswersForRows(
+    set,
+    candidates,
+  );
+  const revision = await sha256Hex(
+    JSON.stringify([
+      input.projectId,
+      input.runId,
+      input.promptId,
+      result.appliedFilters,
+      withCosts.run?.status,
+      withCosts.run?.followups,
+      result.rows.map((row) => [row.id, row.status, row.collectedAt]),
+    ]),
+  );
+  if (input.cursor && (expected !== revision || start >= result.totalCount))
+    throw new AiVisibilityError(
+      "ANSWER_CURSOR_STALE",
+      "Restart this run with the original filters and no cursor.",
+    );
+  const page = {
+    ...withCosts,
+    rows: [] as AiResults["rows"],
+    answers: [] as AiAnswer[],
+    deferredAnswerIds: [] as string[],
+    nextCursor: null as string | null,
+  };
+  const encoder = new TextEncoder();
+  const size = (value: unknown) => encoder.encode(JSON.stringify(value)).length;
+  // Reserve space for the offset and its revision.
+  let remaining = budget - size(page) - 80;
+  for (const answer of answers) {
+    const row = answer.observation;
+    const rowSize = size(row) + 1;
+    const fullSize = rowSize + size(answer) + 1;
+    if (fullSize > remaining) {
+      if (page.rows.length) break;
+      if (rowSize + size(row.id) + 1 > remaining)
+        throw new AiVisibilityError(
+          "ANSWER_PAGE_TOO_LARGE",
+          "Narrow the filters or use export_ai_visibility_data.",
+        );
+      page.rows.push(row);
+      page.deferredAnswerIds.push(row.id);
+      break;
+    }
+    remaining -= fullSize;
+    page.rows.push(row);
+    page.answers.push(answer);
+  }
+  const end = start + page.rows.length;
+  if (end < result.totalCount) page.nextCursor = `${end}.${revision}`;
+  return page;
+}
+
 /** Every answer of one run in full, from a single result-set read. */
 export async function loadAiFullAnswers(input: AiResultsInput) {
-  const { result, run, observations, evidence } = await loadAiResultSet(input, {
-    includeDiagnosticApi: true,
-  });
+  const set = await loadAiResultSet(input, { includeDiagnosticApi: true });
+  return fullAnswersForRows(set, set.result.rows);
+}
+
+async function fullAnswersForRows(
+  {
+    result,
+    run,
+    observations,
+    evidence,
+  }: Awaited<ReturnType<typeof loadAiResultSet>>,
+  rows: AiResults["rows"],
+) {
   const sources = groupByProp(evidence.sources, "observationId");
   const matches = groupByProp(evidence.matches, "observationId");
   // Rows carry the competitor-gap filter; observations do not.
-  const rowIds = new Set(result.rows.map((row) => row.id));
+  const rowIds = new Set(rows.map((row) => row.id));
   const exportedObservations = observations.filter((o) => rowIds.has(o.id));
   const observationIds = exportedObservations.map(({ id }) => id);
   const [followups, runWithCosts, webEvidence] = await Promise.all([
@@ -282,17 +245,32 @@ function answerView(
   run: RunRow,
   evidence: AiObservationEvidence,
   followup?: AiFollowup,
-  webItems?: (AiWebEvidenceItem & { kind: AiWebEvidenceKind })[],
+  webItems?: StoredWebItem[],
 ): AiAnswer {
   const row = aiObservationRows([observation], evidence)[0];
   if (followup) row.followupStatus = followup.status;
+  const apiPages = hasApiSourceCapture(observation) ? webItems : undefined;
   const markdown = observation.answerMarkdown;
   const answerText = markdown ? markdownToText(markdown) : null;
   return {
     observation: row,
     answerText,
     answerMarkdown: markdown,
-    ...(followup && { followup }),
+    ...(apiPages && {
+      consultedSources: evidenceItems(apiPages, "search_results"),
+    }),
+    ...(followup && {
+      followup:
+        apiPages && followup.status === "completed"
+          ? {
+              ...followup,
+              consultedSources: evidenceItems(
+                apiPages,
+                "followup_search_results",
+              ),
+            }
+          : followup,
+    }),
     ...(!followup &&
       observation.engine === "google_ai_mode" && {
         followupUnavailableReason:

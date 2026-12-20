@@ -86,6 +86,8 @@ export type AiWebEvidence = Record<
 >;
 
 export interface AiAnswer {
+  /** Missing for captures made before consulted pages were recorded. */
+  consultedSources?: AiWebEvidenceItem[];
   webEvidence?: AiWebEvidence;
   evidencePage?: AiWebEvidenceKind;
   followup?: AiFollowup;

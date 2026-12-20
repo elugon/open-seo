@@ -170,8 +170,7 @@ export async function verifyGeminiApiPilot({
   try {
     const page = await context.newPage();
     for (const geminiApi of apiCases) {
-      await page.goto(`/p/${projectId}`);
-      await page.getByRole("link", { name: "Prompt Tracking" }).click();
+      await page.goto(`/p/${projectId}/ai-visibility`);
       await expect(
         page.getByText(
           `${geminiApi.label} · OpenRouter · 1 of 1 answers · 1 verified explanation`,
@@ -189,11 +188,11 @@ export async function verifyGeminiApiPilot({
         .locator("..")
         .getByRole("button", { name: geminiApi.label, exact: true })
         .click();
-      await page.getByRole("link", { name: prompt, exact: true }).click();
-      await page.getByRole("combobox", { name: "AI provider" }).click();
-      await page
-        .getByRole("option", { name: `${geminiApi.label} · OpenRouter` })
-        .click();
+      const link = page.getByRole("link", { name: prompt, exact: true });
+      await link.press("Enter");
+      await expect(
+        page.getByRole("combobox", { name: "AI provider" }),
+      ).toContainText(`${geminiApi.label} · OpenRouter`);
       await expect(
         page.getByText(geminiApi.original, { exact: true }),
       ).toBeVisible();
@@ -207,7 +206,28 @@ export async function verifyGeminiApiPilot({
         explanation.getByText("Same model and provider verified"),
       ).toBeVisible();
       await expect(explanation.getByText(geminiApi.followup)).toBeVisible();
+      await page.goBack();
+      await expect(link).toBeVisible();
+      await expect(link).toHaveAttribute("href", new RegExp(geminiApi.engine));
     }
+    await page.setViewportSize({ width: 390, height: 844 });
+    const tab = page.getByRole("tab", { name: "Explanations" });
+    await tab.click();
+    const gemini = apiCases[0];
+    await page
+      .getByRole("link", { name: /AI explanation.*Gemini API/ })
+      .click();
+    const heading = page.getByRole("heading", { name: "AI explanation" });
+    await expect(heading).toBeFocused();
+    await expect(heading).toBeInViewport();
+    await page.reload();
+    await expect(
+      page.getByText(gemini.followup, { exact: true }),
+    ).toBeVisible();
+    await expect(heading).toBeInViewport();
+    expect(new URL(page.url()).searchParams.get("runId")).toBe(runId);
+    await page.getByRole("link", { name: "All explanations" }).click();
+    await expect(tab).toHaveAttribute("aria-selected", "true");
   } finally {
     await context.close();
   }
@@ -317,32 +337,43 @@ export async function verifyOpenRouterHttpRun(
   expect(web.structuredContent).toMatchObject({
     data: { coverage: { expected: 3, completed: 3 } },
   });
-  const openAi = await ownerCall("get_ai_visibility_results", {
+  const conversations = await ownerCall("get_ai_visibility_results", {
     runId: id,
-    engines: ["openai_api"],
+    engines: ["gemini_api", "openai_api"],
+    includeAnswers: true,
   });
   const {
-    data: {
-      rows: [{ id: observationId }],
-    },
+    data: { answers },
   } = structured(
-    openAi,
+    conversations,
     z.object({
-      data: z.object({ rows: z.tuple([z.object({ id: z.uuid() })]) }),
+      data: z.object({
+        answers: z
+          .array(
+            z.looseObject({ observation: z.object({ engine: z.string() }) }),
+          )
+          .length(2),
+      }),
     }),
     "get_ai_visibility_results",
   );
-  const answer = await ownerCall("get_ai_visibility_answer", { observationId });
-  expect(answer.structuredContent).toMatchObject({
-    data: {
-      followup: {
-        modelVerification: {
-          status: "verified",
-          originalModel: "openai/gpt-6.1-terra-20261026",
-          originalProvider: "OpenAI",
-          followupModel: "openai/gpt-6.1-terra-20261026",
-          followupProvider: "OpenAI",
-        },
+  for (const answer of answers)
+    expect(answer).toMatchObject({
+      sources: [{ url: "https://provider-evidence.example/guide" }],
+      consultedSources: [
+        { value: "https://provider-evidence.example/consulted" },
+      ],
+    });
+  expect(
+    answers.find(({ observation }) => observation.engine === "openai_api"),
+  ).toMatchObject({
+    followup: {
+      modelVerification: {
+        status: "verified",
+        originalModel: "openai/gpt-6.1-terra-20261026",
+        originalProvider: "OpenAI",
+        followupModel: "openai/gpt-6.1-terra-20261026",
+        followupProvider: "OpenAI",
       },
     },
   });

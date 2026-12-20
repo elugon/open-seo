@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { seed, verifyEvidenceBatch } from "./ai-visibility-evidence-fixture";
 import { randomUUID } from "node:crypto";
 import { expect, test, type APIRequestContext } from "@playwright/test";
 import { z } from "zod";
@@ -12,10 +12,8 @@ import { makeTenant, project } from "./ai-visibility-e2e-auth";
 import { callTool, structured } from "./mcp-isolation/mcp";
 
 // pnpm test:e2e:ai-followups
-// Run in a disposable worktree with its own local D1. The fixture creates
-// two accounts and projects per run and leaves their test data available for inspection.
-// The app, sign-ins, API keys, tracker, estimates and reads are real. Only
-// completed provider work is inserted as a fixture. No collection is started.
+// The app, sign-ins, API keys, tracker, estimates and reads use isolated local
+// D1. The final collection test runs against local HTTP provider fixtures.
 const runId = randomUUID();
 const prompt = "Which tools can monitor our website?";
 const question = "Which evidence did you use in your previous answer?";
@@ -95,21 +93,11 @@ test.beforeAll(async ({ playwright, baseURL }) => {
       VALUES ('${randomUUID()}', '${id}', '${source}', '${provider}.example', 'Evidence from ${provider}', 1)`);
     return rows;
   });
-  // Only test-defined values and UUID-validated IDs enter the local SQL.
-  execFileSync("pnpm", [
-    "exec",
-    "wrangler",
-    "d1",
-    "execute",
-    "DB",
-    "--local",
-    "--command",
-    [
-      `INSERT INTO ai_runs (id, tracker_id, project_id, trigger, status, location_code, language_code, created_at, completed_at)
+  seed([
+    `INSERT INTO ai_runs (id, tracker_id, project_id, trigger, status, location_code, language_code, created_at, completed_at)
      VALUES ('${runId}', '${state.tracker.id}', '${projectId}', 'manual', 'completed', 2724, 'es', '${now}', '${now}')`,
-      ...inserts,
-      ...geminiApiFixtureStatements({ runId, promptId, question, now }),
-    ].join(";"),
+    ...inserts,
+    ...geminiApiFixtureStatements({ runId, promptId, question, now }),
   ]);
 });
 
@@ -156,6 +144,17 @@ test("rejects reactivating retired web conversations and quotes DataForSEO", asy
     code: "PROVIDER_NOT_CONFIGURED",
     message: expect.stringMatching(/retired/),
   });
+});
+
+test("MCP reports the end of history without suggesting a paid check", async () => {
+  const page = await ownerCall("get_ai_visibility_tracker", {
+    beforeRunId: runId,
+  });
+  expect(page.structuredContent).toMatchObject({
+    data: { recentRuns: [], nextBeforeRunId: null },
+  });
+  expect(page.text).toContain("No earlier runs");
+  expect(page.text).not.toMatch(/No answers yet|run_ai_visibility_check/);
 });
 
 test("MCP reports diagnostic status and usage separately from original answers", async () => {
@@ -265,6 +264,10 @@ test("authenticated prompt page displays the same two turns and citations as MCP
     const page = await context.newPage();
     await page.goto(`/p/${projectId}/ai-visibility/prompts/${promptId}`);
     await expect(page.getByRole("heading", { name: prompt })).toBeVisible();
+    await page.goto(
+      `/p/${projectId}/ai-visibility/prompts/${promptId}?runId=${runId}`,
+    );
+    await expect(page.getByText(/^Original answer from /)).toBeVisible();
     for (const { id, label, provider, engine } of engines) {
       const result = await ownerCall("get_ai_visibility_answer", {
         observationId: id,
@@ -359,7 +362,14 @@ test("a second workspace cannot read the owner's follow-up by either project ID 
 test("both OpenRouter series keep web coverage separate and expose verified explanations and actual cost", async ({
   browser,
   baseURL,
+  request,
 }) => {
+  const usage = async () => {
+    const response = await request.get("http://127.0.0.1:3113/usage");
+    await expect(response).toBeOK();
+    return z.number().parse(await response.json());
+  };
+  const before = await usage();
   await verifyGeminiApiPilot({
     browser,
     baseURL,
@@ -370,6 +380,16 @@ test("both OpenRouter series keep web coverage separate and expose verified expl
     runId,
     question,
   });
+  expect(await usage()).toEqual(before);
+});
+
+test("MCP recovers all 25 prompts, 75 web answers and 50 explanations from a manual run", async () => {
+  await verifyEvidenceBatch(
+    await project(anon, owner.key, "Full evidence"),
+    engines.map(({ engine }) => engine),
+    question,
+    ownerCall,
+  );
 });
 
 test("authenticates, quotes, activates and runs both API series against HTTP fixtures", async () => {

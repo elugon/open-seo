@@ -37,6 +37,7 @@ function answer(
     engine: "chatgpt",
     branded: false,
     methodology: null,
+    searchResultsStatus: null,
     status: "completed",
     hasAnswer: 1,
     brandName: "OpenSEO",
@@ -127,6 +128,46 @@ describe("loadAiTrend", () => {
       expect(apiTrend.mentions).toMatchObject({ current: 0, previous: 100 });
     },
   );
+
+  it.each(["gemini_api", "openai_api"] as const)(
+    "compares %s mentions but not citations across source capture changes",
+    async (engine) => {
+      const api = { engine, methodology: "openrouter" } satisfies Partial<Row>;
+      mocks.listTrendRuns.mockResolvedValue([run("old", 10), run("new", 1)]);
+      mocks.getTrendObservations.mockResolvedValue([
+        answer("old", "a", false, { ...api, cited: true }),
+        answer("new", "a", true, { ...api, searchResultsStatus: "provided" }),
+        answer("new", "added", false, api),
+      ]);
+      const trend = await loadAiTrend({ ...input, engines: [engine] });
+      expect(trend.comparison).toBe("comparable");
+      expect(trend.mentions).toMatchObject({ change: 100, matchedCells: 1 });
+      expect(trend.runs.map((point) => point.mentionRate)).toEqual([0, 100]);
+      expect(trend.engines[0]).toMatchObject({
+        mentions: { change: 100 },
+        citations: { change: null },
+      });
+      expect(trend.citations).toMatchObject({
+        current: 0,
+        previous: null,
+        change: null,
+        matchedCells: 0,
+      });
+    },
+  );
+
+  it("keeps web trends comparable when only search result availability changes", async () => {
+    mocks.listTrendRuns.mockResolvedValue([run("old", 10), run("new", 1)]);
+    mocks.getTrendObservations.mockResolvedValue([
+      answer("old", "a", true, { searchResultsStatus: "absent" }),
+      answer("new", "a", true, {
+        searchResultsStatus: "provided",
+        cited: true,
+      }),
+    ]);
+    const trend = await loadAiTrend(input);
+    expect(trend.citations.change).toBe(100);
+  });
 
   it("excludes runs without observations for the selected engine", async () => {
     mocks.listTrendRuns.mockResolvedValue([run("old", 10), run("new", 1)]);

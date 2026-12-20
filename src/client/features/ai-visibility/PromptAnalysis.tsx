@@ -12,6 +12,7 @@ import {
 import {
   aiObservationStatusLabel,
   type AiPrompt,
+  type AiObservationRow,
 } from "@/shared/ai-visibility";
 import { summarizeAiBrands } from "@/shared/ai-visibility-results";
 import type { getAiVisibilityResults } from "@/serverFunctions/ai-visibility";
@@ -35,13 +36,26 @@ export function PromptAnalysis({
   projectId,
   prompt,
   history,
+  engine,
+  runId,
+  explanation,
+  onSelect,
 }: {
   projectId: string;
   prompt: AiPrompt | undefined;
+  engine?: AiObservationRow["engine"];
+  runId?: string;
+  explanation: boolean;
+  onSelect: (row?: AiObservationRow) => void;
   history: Awaited<ReturnType<typeof getAiVisibilityResults>>;
 }) {
-  const [period, setPeriod] = useState(() => promptPeriod());
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [period, setPeriod] = useState(() => {
+    const initial = promptPeriod();
+    const linked = history.historyRuns.find((run) => run.id === runId);
+    return linked && !inPromptPeriod(linked.createdAt, initial)
+      ? promptPeriod(PromptRange.All)
+      : initial;
+  });
   const executions = sort(
     history.historyRuns.flatMap((run) =>
       history.rows
@@ -58,23 +72,47 @@ export function PromptAnalysis({
         a.observation.collectedAt ?? a.run.createdAt,
       ),
   );
+  const selectExecution = (id: string) =>
+    onSelect(
+      executions.find(({ observation }) => observation.id === id)?.observation,
+    );
+  const linked = !!(engine || runId || explanation);
+  const candidates = linked
+    ? executions.filter(
+        ({ observation }) =>
+          observation.runId === runId &&
+          (engine === undefined || observation.engine === engine),
+      )
+    : executions;
   const selected =
-    executions.find(({ observation }) => observation.id === selectedId) ??
-    executions.find(
+    candidates.find(
       (execution) =>
         !aiEngineIsDiagnosticApi(execution.observation.engine) &&
         answered(execution),
     ) ??
-    executions.find(answered) ??
-    executions[0];
+    candidates.find(answered) ??
+    candidates[0];
   const summaries = summarizeAiBrands(
     executions
       .map(({ observation }) => observation)
-      .filter(({ engine }) => !aiEngineIsDiagnosticApi(engine)),
+      .filter((row) => !aiEngineIsDiagnosticApi(row.engine)),
   );
   return (
     <div className="space-y-4">
-      <PromptDateRange value={period} onChange={setPeriod} />
+      <PromptDateRange
+        value={period}
+        onChange={(next) => {
+          setPeriod(next);
+          if (
+            selected &&
+            !inPromptPeriod(
+              selected.observation.collectedAt ?? selected.run.createdAt,
+              next,
+            )
+          )
+            onSelect();
+        }}
+      />
       <PromptSummary summaries={summaries} />
       {selected ? (
         <>
@@ -82,20 +120,33 @@ export function PromptAnalysis({
             projectId={projectId}
             prompt={prompt}
             observation={selected.observation}
+            explanation={explanation}
             controls={
               <ExecutionSelects
                 executions={executions}
                 selected={selected}
-                onSelect={setSelectedId}
+                onSelect={selectExecution}
               />
             }
           />
           <PromptExecutions
             executions={executions}
             selectedId={selected.observation.id}
-            onSelect={setSelectedId}
+            onSelect={selectExecution}
           />
         </>
+      ) : linked ? (
+        <div
+          role="status"
+          className="space-y-3 rounded-lg border border-border p-8 text-center"
+        >
+          <p>
+            The requested execution is unavailable for this prompt and provider.
+          </p>
+          <Button size="sm" variant="outline" onClick={() => onSelect()}>
+            Show available history
+          </Button>
+        </div>
       ) : (
         <div className="space-y-3 rounded-lg border border-border bg-card p-8 text-center">
           <h2 className="text-sm font-medium">
@@ -121,8 +172,8 @@ export function PromptAnalysis({
       )}
       {history.truncated && (
         <p className="text-xs text-muted-foreground">
-          History covers the latest 50 project runs. Older executions are not
-          included in this period’s metrics.
+          History is limited to the latest 50 project runs and any linked
+          execution.
         </p>
       )}
     </div>

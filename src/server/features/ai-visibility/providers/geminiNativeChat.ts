@@ -61,11 +61,6 @@ const chatChoice = z.object({
     content: z.string().nullish(),
   }),
 });
-const urlAnnotation = z.object({
-  type: z.literal("url_citation"),
-  url_citation: z.object({ url: z.string(), title: z.string().nullish() }),
-});
-const annotationsSchema = z.array(z.unknown()).max(500);
 const emptyAnswer = () => normalizeAiAnswer(null, []);
 
 function chatFields(fields: RequestFields) {
@@ -79,7 +74,11 @@ function chatFields(fields: RequestFields) {
   };
 }
 
-async function generate(access: OpenRouterAccess, request: object) {
+async function generate(
+  access: OpenRouterAccess,
+  step: 1 | 2,
+  request: object,
+) {
   if (!isGeminiApiAccess(access))
     throw new ConversationProviderError("rejected");
   const parsed = chatResponse.safeParse(
@@ -94,7 +93,6 @@ async function generate(access: OpenRouterAccess, request: object) {
   const choice =
     choices?.length === 1 ? chatChoice.safeParse(choices[0]).data : undefined;
   const message = choice?.message;
-  const annotations = annotationsSchema.safeParse(message?.annotations).data;
   const result = readGeminiApiResponse(
     {
       ...evidence,
@@ -108,12 +106,7 @@ async function generate(access: OpenRouterAccess, request: object) {
                 {
                   type: "output_text",
                   text: message.content,
-                  annotations: (annotations ?? []).flatMap((annotation) => {
-                    const item = urlAnnotation.safeParse(annotation);
-                    return item.success
-                      ? [{ type: item.data.type, ...item.data.url_citation }]
-                      : [];
-                  }),
+                  annotations: message.annotations,
                 },
               ],
             },
@@ -121,6 +114,8 @@ async function generate(access: OpenRouterAccess, request: object) {
         : [],
     },
     "gemini_api",
+    step,
+    "chat",
   );
   if (!result) throw new ConversationProviderError("ambiguous");
   const { receipt, costUsd } = result.reply;
@@ -183,7 +178,7 @@ export async function startGeminiNativeChat(
   prompt: string,
   instructions: string,
 ) {
-  const response = await generate(access, {
+  const response = await generate(access, 1, {
     ...chatFields(fields),
     messages: [
       { role: "system", content: instructions },
@@ -242,7 +237,7 @@ export async function continueGeminiNativeChat(
   const followup = hasCitations
     ? `${prompt}\n\nURLs citadas por el proveedor en el primer turno:\n${JSON.stringify(citationUrls)}`
     : prompt;
-  const response = await generate(access, {
+  const response = await generate(access, 2, {
     ...chatFields(fields),
     messages: [
       {

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { PromptTrackingPage } from "@/client/features/ai-visibility/PromptTrackingPage";
 import { PROMPT_TRACKING_TABS } from "@/client/features/ai-visibility/PromptTrackingTabs";
 import {
+  trackingSurfaceSchema,
   aiRunResultsQueryOptions,
   aiTrackerQueryOptions,
   aiTrendQueryOptions,
@@ -14,6 +15,8 @@ const tabs = PROMPT_TRACKING_TABS.map((item) => item.value);
 
 export const Route = createFileRoute("/_app/p/$projectId/ai-visibility/")({
   validateSearch: z.object({
+    surface: trackingSurfaceSchema.optional(),
+    runId: z.string().uuid().optional(),
     tab: z.enum(tabs).optional().catch(undefined),
   }),
   loader: ({ params: { projectId } }) => {

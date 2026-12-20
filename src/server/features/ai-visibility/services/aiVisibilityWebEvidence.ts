@@ -12,9 +12,22 @@ import {
 import { AiVisibilityError } from "./aiVisibilityErrors";
 import { aiObservationRows } from "./aiVisibilityObservationView";
 
+export type StoredWebItem = AiWebEvidenceItem & {
+  kind: AiWebEvidenceKind | "followup_search_results";
+};
+
+export function evidenceItems(
+  rows: StoredWebItem[],
+  kind: StoredWebItem["kind"],
+) {
+  return rows
+    .filter((row) => row.kind === kind)
+    .map(({ position, value, title }) => ({ position, value, title }));
+}
+
 export function webEvidenceView(
   observation: ObservationWithPrompt,
-  rows?: (AiWebEvidenceItem & { kind: AiWebEvidenceKind })[],
+  rows?: StoredWebItem[],
 ): AiWebEvidence {
   const collection = (
     kind: AiWebEvidenceKind,
@@ -23,9 +36,7 @@ export function webEvidenceView(
     status: status ?? ("not_collected" as const),
     ...(rows &&
       status === "provided" && {
-        items: rows
-          .filter((row) => row.kind === kind)
-          .map(({ position, value, title }) => ({ position, value, title })),
+        items: evidenceItems(rows, kind),
       }),
   });
   return {

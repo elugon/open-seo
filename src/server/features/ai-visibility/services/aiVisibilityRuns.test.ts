@@ -202,3 +202,35 @@ describe("AI visibility checks", () => {
     expect(run.status).toBe("queued");
   });
 });
+
+it("discovers older manual runs with tied timestamps and rejects foreign history cursors", async () => {
+  const tracker = await repo.getTracker(projectId);
+  if (!tracker) throw new Error("Missing test tracker");
+  const ids = Array.from({ length: 11 }, (_, i) => `run-${20 - i}`);
+  for (const id of ids)
+    await repo.createRun(
+      {
+        id,
+        trackerId: tracker.id,
+        projectId,
+        trigger: "manual",
+        status: "completed",
+        locationCode: 2724,
+        languageCode: "es",
+        createdAt: "2026-09-05T00:00:00.000Z",
+      },
+      [],
+    );
+  const first = await getTracker({ projectId });
+  const older = await getTracker({
+    projectId,
+    beforeRunId: first.nextBeforeRunId,
+  });
+  expect([...first.recentRuns, ...older.recentRuns].map((r) => r.id)).toEqual(
+    ids,
+  );
+  expect(older.nextBeforeRunId).toBeNull();
+  await expect(
+    getTracker({ projectId: "another", beforeRunId: first.nextBeforeRunId }),
+  ).rejects.toMatchObject({ reason: "RUN_NOT_FOUND" });
+});

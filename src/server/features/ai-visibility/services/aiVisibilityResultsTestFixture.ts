@@ -1,3 +1,4 @@
+import type { Client } from "@libsql/client";
 import {
   AiVisibilityRepository as repo,
   type RunRow,
@@ -88,4 +89,21 @@ export async function seedRun(
     });
   }
   return runId;
+}
+
+export async function seedFollowup(
+  client: Client,
+  observationId: string,
+  markdown: string | null,
+) {
+  await client.execute({
+    sql: "UPDATE ai_observations SET methodology = 'brightdata' WHERE id = ?",
+    args: [observationId],
+  });
+  await client.execute({
+    sql: `INSERT INTO ai_followups
+          (observation_id, prompt, version, brand_name, brand_domain, price_micros, status, answer_markdown)
+          VALUES (?, 'What would you say about OpenSEO?', 1, 'OpenSEO', 'openseo.so', 100, ?, ?)`,
+    args: [observationId, markdown ? "completed" : "pending", markdown],
+  });
 }

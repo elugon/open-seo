@@ -55,6 +55,8 @@ export interface ParsedAiAnswer {
   /** Plain prose for brand matching; empty without an answer. */
   answerText: string;
   citations: AiCitation[];
+  /** OpenRouter pages reported as consulted, independently of citation. */
+  consultedSources?: AiCitation[];
   collectedAt: string | null;
 }
 
@@ -259,8 +261,8 @@ function citationPill(label: string, url: string): boolean {
   }
 }
 
-/** Safe, de-duplicated cited URLs with tracking parameters removed. */
-function citationsFrom(list: unknown[]): AiCitation[] {
+/** Safe, de-duplicated source URLs with tracking parameters removed. */
+export function citationsFrom(list: unknown[]): AiCitation[] {
   const citations = new Map<string, AiCitation>();
   for (const item of list) {
     const source = sourceSchema.safeParse(item);

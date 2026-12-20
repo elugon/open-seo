@@ -1,8 +1,15 @@
 import { randomBytes } from "node:crypto";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "@playwright/test";
 
 const baseURL = "http://localhost:3112";
+// The migration, seed and Vite worker must share the same isolated D1.
+process.env.OPENSEO_TEST_PERSIST_DIR ??= join(
+  tmpdir(),
+  `openseo-followups-${randomBytes(8).toString("hex")}`,
+);
 // The runner and its workers share a throwaway operator credential. End-user
 // sessions and MCP requests never receive it.
 const operatorSecret = (process.env.PLAYWRIGHT_FOLLOWUP_OPERATOR ??=
@@ -30,7 +37,7 @@ export default defineConfig({
     {
       cwd: fileURLToPath(new URL("..", import.meta.url)),
       command:
-        "pnpm db:migrate:local && pnpm exec vite dev --config tests/vite.followups.config.ts --host 127.0.0.1 --strictPort",
+        'wrangler d1 migrations apply DB --local --persist-to "$OPENSEO_TEST_PERSIST_DIR" && vite dev --config tests/vite.followups.config.ts --host 127.0.0.1 --strictPort',
       url: baseURL,
       timeout: 240_000,
       reuseExistingServer: false,

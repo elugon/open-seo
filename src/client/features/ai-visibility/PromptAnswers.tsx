@@ -13,12 +13,14 @@ export function PromptAnswers({
   prompt,
   observation,
   controls,
+  explanation,
 }: {
   projectId: string;
   prompt: AiPrompt | undefined;
   observation: AiObservationRow;
   /** Chooses which answer is shown. */
   controls: ReactNode;
+  explanation: boolean;
 }) {
   return (
     <section
@@ -42,6 +44,7 @@ export function PromptAnswers({
           key={observation.id}
           projectId={projectId}
           observationId={observation.id}
+          explanation={explanation}
         />
       ) : (
         <div className="space-y-2 p-6">

@@ -5,6 +5,7 @@ import { setSchedule } from "./aiVisibilitySchedule";
 import { runCheck, getRun } from "./aiVisibilityRuns";
 import {
   loadAiResults,
+  loadAiEvidenceBatch,
   loadAiSources,
   loadAiAnswer,
   loadAiPageResults,
@@ -46,6 +47,7 @@ export const AiVisibilityService = {
   runCheck,
   getRun,
   getResults: loadAiResults,
+  getEvidenceBatch: loadAiEvidenceBatch,
   getPageResults: loadAiPageResults,
   getSources: loadAiSources,
   getTrend: loadAiTrend,

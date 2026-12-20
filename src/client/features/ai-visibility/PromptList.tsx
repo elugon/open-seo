@@ -1,3 +1,5 @@
+import { useNavigate, useSearch } from "@tanstack/react-router";
+import { hasExplanation, trackingRoute } from "./ExplanationsTab";
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Info, Plus } from "lucide-react";
@@ -11,7 +13,12 @@ import { Input } from "@/client/components/ui/input";
 import { exportAiVisibilityData } from "@/serverFunctions/ai-visibility";
 import { safeHttpUrl } from "@/shared/safe-url";
 import { getStandardErrorMessage } from "@/client/lib/error-messages";
-import type { AiPrompt, AiRun, AiTrackerState } from "@/shared/ai-visibility";
+import {
+  aiEngineIsDiagnosticApi,
+  type AiPrompt,
+  type AiRun,
+  type AiTrackerState,
+} from "@/shared/ai-visibility";
 import type { AiTrackerPatch } from "@/types/schemas/ai-visibility";
 import {
   BrandedFilter,
@@ -56,7 +63,14 @@ export function PromptList({
   const [brandedFilter, setBrandedFilter] = useState<BrandedFilter>(
     BrandedFilter.All,
   );
-  const [surface, setSurface] = useState<AiTrackingSurface>("web");
+  const { surface = "web" } = useSearch({ from: trackingRoute });
+  const navigate = useNavigate({ from: "/p/$projectId/ai-visibility/" });
+  const setSurface = (value: AiTrackingSurface) =>
+    void navigate({
+      replace: true,
+      resetScroll: false,
+      search: (prev) => ({ ...prev, surface: value }),
+    });
   const availableSurfaces = aiTrackingSurfaces(state.tracker, currentRun);
   const selectedSurface = availableSurfaces.some(
     ({ value }) => value === surface,
@@ -64,9 +78,11 @@ export function PromptList({
     ? surface
     : "web";
   const apiEngine = selectedSurface === "web" ? undefined : selectedSurface;
-  const results = useQuery(
-    aiRunResultsQueryOptions(projectId, currentRun?.id, apiEngine),
+  const results = useQuery(aiRunResultsQueryOptions(projectId, currentRun?.id));
+  const rows = results.data?.filter((row) =>
+    apiEngine ? row.engine === apiEngine : !aiEngineIsDiagnosticApi(row.engine),
   );
+  const explanations = apiEngine ? rows : results.data?.filter(hasExplanation);
   const exportMutation = useMutation({
     mutationFn: (format: "json" | "csv") =>
       exportAiVisibilityData({
@@ -74,6 +90,7 @@ export function PromptList({
           projectId,
           runId: currentRun?.id,
           branded: "all",
+          engines: apiEngine ? [apiEngine] : undefined,
           format,
         },
       }),
@@ -145,7 +162,7 @@ export function PromptList({
       )}
       {/* Only before any prompt has results; rows gray out individually. */}
       {!collecting &&
-        !prompts.some((prompt) => promptHasResults(prompt, results.data)) && (
+        !prompts.some((prompt) => promptHasResults(prompt, rows)) && (
           <Alert variant="info" banner>
             <Info />
             <AlertDescription>
@@ -160,7 +177,10 @@ export function PromptList({
         search={search}
         brandedFilter={brandedFilter}
         engines={apiEngine ? [apiEngine] : state.engines}
-        rows={results.data}
+        rows={rows}
+        apiEngine={apiEngine}
+        diagnostics={explanations}
+        runId={currentRun?.id}
         loading={results.isLoading}
         scheduled={Boolean(state.tracker?.enabled)}
         pending={reducePending}

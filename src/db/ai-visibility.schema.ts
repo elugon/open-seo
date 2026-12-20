@@ -188,7 +188,7 @@ export const aiWebEvidence = sqliteTable(
       .notNull()
       .references(() => aiObservations.id, { onDelete: "cascade" }),
     kind: text("kind", {
-      enum: ["search_results", "fan_out_queries"],
+      enum: ["search_results", "fan_out_queries", "followup_search_results"],
     }).notNull(),
     position: integer("position").notNull(),
     value: text("value").notNull(),

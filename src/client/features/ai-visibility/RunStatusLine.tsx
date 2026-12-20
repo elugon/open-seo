@@ -6,7 +6,7 @@ import {
   type AiTrackerState,
 } from "@/shared/ai-visibility";
 import { followupCostUsd, followupProviderLabel } from "./FollowupCostDetails";
-import { ApiRunProgress, aiDate } from "./shared";
+import { ApiRunProgress, aiDate, isRunPending } from "./shared";
 
 /** Progress while a run collects; otherwise when results last updated. */
 export function RunStatusLine({
@@ -16,7 +16,7 @@ export function RunStatusLine({
   run: AiRun | null;
   tracker: AiTrackerState["tracker"];
 }) {
-  const pending = run?.status === "running" || run?.status === "queued";
+  const pending = isRunPending(run);
   const followups = run?.followups;
   const showStatus = Boolean(run || tracker?.enabled);
   return (
