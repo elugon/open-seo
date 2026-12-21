@@ -113,7 +113,6 @@ export function PromptAnalysis({
             onSelect();
         }}
       />
-      <PromptSummary summaries={summaries} />
       {selected ? (
         <>
           <PromptAnswers
@@ -129,6 +128,7 @@ export function PromptAnalysis({
               />
             }
           />
+          <PromptSummary summaries={summaries} />
           <PromptExecutions
             executions={executions}
             selectedId={selected.observation.id}

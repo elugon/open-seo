@@ -19,7 +19,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/client/components/ui/table";
-import { ExplanationLink, explanationSearch } from "./ExplanationsTab";
+import { ExplanationLinks, explanationSearch } from "./ExplanationsTab";
 import { PromptActionsMenu } from "./PromptActions";
 import { RenameTopicDialog } from "./RenameTopicDialog";
 import {
@@ -250,16 +250,14 @@ export function PromptInventory({
                               : "Active"}{" "}
                           · {prompt.branded ? "Branded" : "Non-branded"}
                         </p>
-                        {diagnostics
-                          ?.filter((row) => row.promptId === prompt.id)
-                          .map((row) => (
-                            <ExplanationLink
-                              key={row.id}
-                              projectId={projectId}
-                              row={row}
-                              surface={apiEngine}
-                            />
-                          ))}
+                        <ExplanationLinks
+                          projectId={projectId}
+                          rows={diagnostics?.filter(
+                            (row) => row.promptId === prompt.id,
+                          )}
+                          surface={apiEngine}
+                          promptAlreadyLinks={!!apiEngine && ready}
+                        />
                       </TableCell>
                       <TableCell className={dim}>
                         <EngineResults engines={engines} rows={promptRows} />

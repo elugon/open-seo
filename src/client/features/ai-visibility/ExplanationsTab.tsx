@@ -1,3 +1,5 @@
+import { groupByProp } from "remeda";
+import { ArrowUpRight } from "lucide-react";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -40,7 +42,7 @@ export function explanationSearch(
   };
 }
 
-export function ExplanationLink({
+function ExplanationLink({
   projectId,
   row,
   fromTab,
@@ -66,16 +68,71 @@ export function ExplanationLink({
         originRunId: fromTab ? row.runId : undefined,
       }}
       aria-label={`${label} · ${AI_ENGINE_LABELS[row.engine]} · ${row.prompt}`}
-      className="mt-2 flex w-fit flex-wrap whitespace-normal items-center gap-x-2 gap-y-1 text-xs text-primary underline-offset-4 hover:underline"
+      className={
+        fromTab
+          ? "inline-flex min-h-9 max-w-full flex-wrap items-center gap-2 rounded-md border border-border bg-card px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+          : "inline-flex flex-wrap items-center gap-1 whitespace-normal text-xs text-primary underline-offset-4 hover:underline"
+      }
       onClick={(event) => event.stopPropagation()}
       data-ph-mask
     >
       <EngineLabel engine={row.engine} />
-      <span>{label}</span>
-      {row.collectedAt && (
-        <span className="text-muted-foreground">{aiDate(row.collectedAt)}</span>
+      {status !== "completed" && (
+        <span className="text-muted-foreground">
+          {status.replaceAll("_", " ")}
+        </span>
       )}
+      <ArrowUpRight
+        aria-hidden="true"
+        className="size-3.5 text-muted-foreground"
+      />
     </Link>
+  );
+}
+
+export function ExplanationLinks({
+  rows,
+  projectId,
+  surface,
+  fromTab = false,
+  promptAlreadyLinks = false,
+}: {
+  rows?: AiObservationRow[];
+  projectId: string;
+  surface?: DiagnosticApiEngine;
+  fromTab?: boolean;
+  promptAlreadyLinks?: boolean;
+}) {
+  if (!rows?.length) return null;
+  if (promptAlreadyLinks) {
+    const status = rows[0].followupStatus ?? "unavailable";
+    return (
+      <p className="mt-1 text-xs text-muted-foreground">
+        AI explanation · {status.replaceAll("_", " ")}
+      </p>
+    );
+  }
+  return (
+    <div
+      className={
+        fromTab
+          ? "flex flex-wrap gap-2 xl:shrink-0"
+          : "mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground"
+      }
+    >
+      {!fromTab && (
+        <span>AI {rows.length === 1 ? "explanation" : "explanations"}</span>
+      )}
+      {rows.map((row) => (
+        <ExplanationLink
+          key={row.id}
+          projectId={projectId}
+          row={row}
+          fromTab={fromTab}
+          surface={surface}
+        />
+      ))}
+    </div>
   );
 }
 
@@ -106,8 +163,8 @@ export function ExplanationsTab({
     <section aria-label="API explanations" className="divide-y divide-border">
       <div className="flex flex-wrap items-center justify-between gap-3 p-4">
         <p className="max-w-prose text-sm text-muted-foreground">
-          Each explanation refers to its own answer. API and web tracking use
-          separate conversations.
+          Choose a provider to see how it explained its own answer. Web results
+          are separate.
         </p>
         {runId && (
           <Select
@@ -143,19 +200,27 @@ export function ExplanationsTab({
         />
       ) : explanations?.length ? (
         <ul className="divide-y divide-border">
-          {explanations.map((row) => (
-            <li key={row.id} className="space-y-2 p-4">
-              <p data-ph-mask className="break-words text-sm font-medium">
-                {row.prompt}
-              </p>
-              <ExplanationLink
-                projectId={projectId}
-                row={row}
-                fromTab
-                surface={surface === "web" ? undefined : surface}
-              />
-            </li>
-          ))}
+          {Object.entries(groupByProp(explanations, "promptId")).map(
+            ([promptId, rows]) => (
+              <li
+                key={promptId}
+                className="flex flex-col gap-3 p-4 xl:flex-row xl:items-center xl:justify-between"
+              >
+                <p
+                  data-ph-mask
+                  className="min-w-0 text-sm font-medium leading-relaxed [overflow-wrap:anywhere]"
+                >
+                  {rows[0].prompt}
+                </p>
+                <ExplanationLinks
+                  rows={rows}
+                  projectId={projectId}
+                  fromTab
+                  surface={surface === "web" ? undefined : surface}
+                />
+              </li>
+            ),
+          )}
         </ul>
       ) : (
         <p className="p-6 text-sm text-muted-foreground">

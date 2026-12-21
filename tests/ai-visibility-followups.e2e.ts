@@ -300,6 +300,7 @@ test("authenticated prompt page displays the same two turns and citations as MCP
         page.getByText(data.answerMarkdown, { exact: true }),
       ).toBeVisible();
       const followup = page.getByRole("region", { name: "AI explanation" });
+      await followup.getByText("Follow-up question", { exact: true }).click();
       await expect(
         followup.getByText(data.followup.prompt, { exact: true }),
       ).toBeVisible();

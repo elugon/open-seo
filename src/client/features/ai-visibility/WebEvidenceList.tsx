@@ -42,9 +42,7 @@ export function WebEvidenceList({
   return (
     <details onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary className="cursor-pointer font-medium">
-        {kind === "search_results"
-          ? "Pages retrieved by ChatGPT"
-          : "Derived search queries"}
+        {kind === "search_results" ? "Retrieved pages" : "Search queries"}
       </summary>
       <div className="space-y-2 py-2 text-muted-foreground">
         {kind === "search_results" && (
@@ -70,14 +68,14 @@ export function WebEvidenceList({
             {query.isSuccess && !items.length && (
               <p>No entries were recorded.</p>
             )}
-            <ol className="list-decimal space-y-1 break-words pl-5">
+            <ol className="list-decimal space-y-2 pl-5 text-xs leading-relaxed [overflow-wrap:anywhere]">
               {items.map(({ position, value, title }) => (
                 <li key={position} value={position}>
                   {kind === "search_results" ? (
                     <SafeExternalLink
                       url={value}
                       label={title || value}
-                      className="inline-flex items-start gap-1 break-all hover:text-primary hover:underline"
+                      className="inline-flex max-w-full items-start gap-1 [overflow-wrap:anywhere] hover:text-primary hover:underline"
                     />
                   ) : (
                     value
