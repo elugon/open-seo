@@ -28,7 +28,9 @@ export function PromptAnswers({
       aria-label="Selected execution answer"
     >
       <div className="flex flex-wrap items-center gap-3 border-b px-5 py-3 border-border">
-        <h2 className="mr-auto text-sm font-semibold">Answer</h2>
+        <h2 className="sr-only mr-auto text-sm font-semibold lg:not-sr-only lg:mr-auto">
+          Answer
+        </h2>
         {controls}
       </div>
       {prompt && observation.prompt !== prompt.text && (

@@ -23,19 +23,35 @@ export function FollowupEvidence({ followup }: { followup: AiFollowup }) {
   const second = [identity?.followupModel, identity?.followupProvider]
     .filter(Boolean)
     .join(" · ");
+  const verified = identity?.status === "verified";
   return (
     <>
       {followup.provider === "openrouter" && (
-        <div className="space-y-2 text-sm">
-          <Badge
-            variant={identity?.status === "verified" ? "success" : "secondary"}
-          >
-            {identity?.status === "verified"
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge variant={verified ? "success" : "secondary"}>
+            {verified
               ? "Same model and provider verified"
               : "Model identity unverified"}
           </Badge>
-          {identity && (
-            <dl className="grid gap-1 break-words text-xs text-muted-foreground">
+          {verified && original && original === second && (
+            <span className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
+              {original}
+            </span>
+          )}
+        </div>
+      )}
+      <details className="rounded-md border border-border bg-muted/25 px-3 text-sm">
+        <summary className="cursor-pointer py-2 font-medium">
+          {followup.turns?.length
+            ? "Follow-up question and usage"
+            : "Follow-up question"}
+        </summary>
+        <div className="space-y-3 pb-3">
+          <blockquote className="whitespace-pre-wrap border-l-2 border-border pl-3 leading-relaxed">
+            {followup.prompt}
+          </blockquote>
+          {identity && (!verified || !original || original !== second) && (
+            <dl className="grid gap-1 text-xs text-muted-foreground">
               <div>
                 <dt className="inline font-medium">Original model</dt>{" "}
                 <dd className="inline">{original || "Unavailable"}</dd>
@@ -46,41 +62,33 @@ export function FollowupEvidence({ followup }: { followup: AiFollowup }) {
               </div>
             </dl>
           )}
+          {!!followup.turns?.length && (
+            <dl className="grid gap-1 text-xs text-muted-foreground">
+              {followup.turns.map((turn) => (
+                <div key={turn.step}>
+                  <dt className="inline font-medium">
+                    {turn.step === 1 ? "Initial turn" : "Follow-up turn"}
+                  </dt>{" "}
+                  <dd className="inline">
+                    {turn.chargeUsd == null
+                      ? `Charge ${turn.status === "pending" ? "pending" : "unconfirmed"}`
+                      : followupCostUsd(turn.chargeUsd)}
+                    {turn.nativeSearchUsed === true
+                      ? " · Native search used"
+                      : turn.nativeSearchUsed === false
+                        ? " · Native search not confirmed"
+                        : " · Search status unknown"}
+                    {turn.observedSearchCountry &&
+                      ` · Search location: ${turn.observedSearchCountry}`}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          )}
         </div>
-      )}
-      {!!followup.turns?.length && (
-        <dl className="grid gap-1 text-xs text-muted-foreground">
-          {followup.turns.map((turn) => (
-            <div key={turn.step}>
-              <dt className="inline font-medium">
-                {turn.step === 1 ? "Initial turn" : "Follow-up turn"}
-              </dt>{" "}
-              <dd className="inline">
-                {turn.chargeUsd == null
-                  ? `Charge ${turn.status === "pending" ? "pending" : "unconfirmed"}`
-                  : followupCostUsd(turn.chargeUsd)}
-                {turn.nativeSearchUsed === true
-                  ? " · Native search used"
-                  : turn.nativeSearchUsed === false
-                    ? " · Native search not confirmed"
-                    : " · Search status unknown"}
-                {turn.observedSearchCountry &&
-                  ` · Search location: ${turn.observedSearchCountry}`}
-              </dd>
-            </div>
-          ))}
-        </dl>
-      )}
-      <blockquote className="whitespace-pre-wrap border-l-2 pl-3 font-medium border-border">
-        {followup.prompt}
-      </blockquote>
+      </details>
       {followup.answerMarkdown ? (
-        <ReactMarkdown
-          remarkPlugins={[remarkGfm]}
-          components={ANSWER_COMPONENTS}
-        >
-          {followup.answerMarkdown}
-        </ReactMarkdown>
+        <AnswerMarkdown>{followup.answerMarkdown}</AnswerMarkdown>
       ) : (
         <p className="text-muted-foreground" role="status">
           {followup.error ?? followupStatus[followup.status]}
@@ -119,35 +127,40 @@ export function ConsultedSources({
   sources: AiWebEvidenceItem[];
   title: string;
 }) {
+  if (!sources.length) return null;
   return (
-    <div className="space-y-2 text-sm">
-      <h4 className="text-xs font-semibold">{title}</h4>
-      {sources.length ? (
-        <ol className="list-decimal space-y-2 pl-5">
-          {sources.map((source) => (
-            <li key={source.position}>
-              <SafeExternalLink
-                url={source.value}
-                label={source.title || source.value}
-                className="break-words hover:text-primary hover:underline"
-              />
-            </li>
-          ))}
-        </ol>
-      ) : (
-        <p className="text-muted-foreground">
-          No consulted pages were returned.
-        </p>
-      )}
+    <details className="text-sm">
+      <summary className="cursor-pointer font-medium">
+        {title} ({sources.length})
+      </summary>
+      <ol className="list-decimal space-y-2 pl-5">
+        {sources.map((source) => (
+          <li key={source.position}>
+            <SafeExternalLink
+              url={source.value}
+              label={source.title || source.value}
+              className="break-words hover:text-primary hover:underline"
+            />
+          </li>
+        ))}
+      </ol>
+    </details>
+  );
+}
+
+export function AnswerMarkdown({ children }: { children: string }) {
+  return (
+    <div className="min-w-0 [overflow-wrap:anywhere] [&_th]:min-w-28 [&_th]:bg-muted/50 [&_td]:min-w-28">
+      <ReactMarkdown remarkPlugins={[remarkGfm]} components={ANSWER_COMPONENTS}>
+        {children}
+      </ReactMarkdown>
     </div>
   );
 }
 
-export const ANSWER_COMPONENTS = {
+const ANSWER_COMPONENTS = {
   ...MARKDOWN_COMPONENTS,
   img: ({ alt }: { alt?: string }) => (
-    <span className="text-muted-foreground">
-      {alt ? `[Image: ${alt}]` : "[Image]"}
-    </span>
+    <span className="text-muted-foreground">{alt?.trim() || "Image"}</span>
   ),
 };

@@ -206,6 +206,14 @@ export async function verifyGeminiApiPilot({
         explanation.getByText("Same model and provider verified"),
       ).toBeVisible();
       await expect(explanation.getByText(geminiApi.followup)).toBeVisible();
+      await expect(
+        explanation.getByText(question, { exact: true }),
+      ).toBeHidden();
+      await explanation.getByText("Follow-up question and usage").click();
+      await expect(
+        explanation.getByText(question, { exact: true }),
+      ).toBeVisible();
+      await expect(explanation.getByText("Initial turn")).toBeVisible();
       await page.goBack();
       await expect(link).toBeVisible();
       await expect(link).toHaveAttribute("href", new RegExp(geminiApi.engine));
@@ -213,6 +221,26 @@ export async function verifyGeminiApiPilot({
     await page.setViewportSize({ width: 390, height: 844 });
     const tab = page.getByRole("tab", { name: "Explanations" });
     await tab.click();
+    const list = page.getByRole("region", { name: "API explanations" });
+    await expect(list.getByText(prompt, { exact: true })).toHaveCount(1);
+    const openaiLink = list.getByRole("link", {
+      name: /AI explanation.*OpenAI API/,
+    });
+    await expect(openaiLink).toBeVisible();
+    await openaiLink.click();
+    const views = page.getByRole("group", { name: "Answer view" });
+    const followup = page.getByText(apiCases[1].followup, { exact: true });
+    const source = page.getByRole("link", {
+      name: "Original OpenAI API evidence",
+    });
+    await expect(followup).toBeVisible();
+    await views.getByText("Sources").click();
+    await expect(followup).toBeHidden();
+    await expect(source).toBeVisible();
+    await expect(source).toHaveAttribute("href", apiCases[1].source);
+    await views.getByText("Answer").click();
+    await expect(followup).toBeVisible();
+    await page.goBack();
     const gemini = apiCases[0];
     await page
       .getByRole("link", { name: /AI explanation.*Gemini API/ })

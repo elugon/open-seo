@@ -1,12 +1,11 @@
+import { countBy } from "remeda";
 import {
-  ANSWER_COMPONENTS,
+  AnswerMarkdown,
   FollowupEvidence,
   ConsultedSources,
 } from "./FollowupEvidence";
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
 import { SafeExternalLink } from "@/client/components/SafeExternalLink";
 import {
   Accordion,
@@ -75,6 +74,9 @@ export function AnswerContent({
   );
 }
 
+const labelKey = (source: AiAnswer["sources"][number]) =>
+  JSON.stringify([source.domain, source.title]);
+
 function AnswerEvidence({
   answer,
   explanation,
@@ -93,13 +95,20 @@ function AnswerEvidence({
     }
   }, [explanation]);
   const citations = answer.sources;
+  // Providers often use the same link text for different pages on one site.
+  const labelCounts = countBy(citations, labelKey);
   const followup =
     answer.followup || explanation ? (
-      <section className="space-y-4" aria-label="AI explanation">
+      <section
+        className={
+          explanation ? "space-y-3" : "space-y-3 border-t border-border pt-5"
+        }
+        aria-label="AI explanation"
+      >
         <h3
           ref={heading}
           tabIndex={-1}
-          className="scroll-mt-24 text-sm font-semibold"
+          className="scroll-mt-24 text-base font-semibold focus-visible:outline-offset-4"
         >
           AI explanation
         </h3>
@@ -156,7 +165,7 @@ function AnswerEvidence({
           aria-pressed={view === "citations"}
           onClick={() => setView("citations")}
         >
-          Citations ({citations.length})
+          Sources
         </Button>
         <Button
           size="sm"
@@ -169,7 +178,7 @@ function AnswerEvidence({
       </div>
       <div className="grid lg:grid-cols-[minmax(0,1fr)_300px]">
         <article
-          className={`min-w-0 space-y-5 p-5 text-sm sm:p-6 lg:block ${view !== "answer" ? "hidden" : ""}`}
+          className={`min-w-0 space-y-5 p-4 text-sm [overflow-wrap:anywhere] sm:p-6 lg:block ${view !== "answer" ? "hidden" : ""}`}
           aria-label="AI answer"
           data-ph-mask
         >
@@ -182,12 +191,7 @@ function AnswerEvidence({
             </>
           )}
           {answer.answerMarkdown ? (
-            <ReactMarkdown
-              remarkPlugins={[remarkGfm]}
-              components={ANSWER_COMPONENTS}
-            >
-              {answer.answerMarkdown}
-            </ReactMarkdown>
+            <AnswerMarkdown>{answer.answerMarkdown}</AnswerMarkdown>
           ) : answer.answerText ? (
             <div className="whitespace-pre-wrap">{answer.answerText}</div>
           ) : (
@@ -197,32 +201,7 @@ function AnswerEvidence({
               a negative brand result.
             </p>
           )}
-          {answer.consultedSources && (
-            <ConsultedSources
-              sources={answer.consultedSources}
-              title="Pages consulted for the original answer"
-            />
-          )}
           {!explanation && followup}
-          {answer.webEvidence && (
-            <section
-              aria-label="ChatGPT web search evidence"
-              className="space-y-3 border-t border-border pt-5"
-            >
-              <WebEvidenceList
-                projectId={projectId}
-                observationId={answer.observation.id}
-                kind="search_results"
-                status={answer.webEvidence.search_results.status}
-              />
-              <WebEvidenceList
-                projectId={projectId}
-                observationId={answer.observation.id}
-                kind="fan_out_queries"
-                status={answer.webEvidence.fan_out_queries.status}
-              />
-            </section>
-          )}
           {!explanation && answer.followupUnavailableReason && (
             <p className="text-xs text-muted-foreground">
               {answer.followupUnavailableReason}
@@ -238,24 +217,51 @@ function AnswerEvidence({
             onValueChange={(value: unknown) => {
               if (value === "brands" || value === "citations") setView(value);
             }}
-            className="gap-4"
+            className="min-w-0 gap-4"
           >
             <TabsList className="hidden w-full lg:flex">
-              <TabsTrigger value="citations">
-                Citations ({citations.length})
-              </TabsTrigger>
+              <TabsTrigger value="citations">Sources</TabsTrigger>
               <TabsTrigger value="brands">Brands</TabsTrigger>
             </TabsList>
-            <TabsContent value="citations" className="space-y-3">
+            <TabsContent value="citations" className="space-y-3" data-ph-mask>
+              {answer.consultedSources && (
+                <ConsultedSources
+                  sources={answer.consultedSources}
+                  title="Pages consulted for the original answer"
+                />
+              )}
+              {answer.webEvidence && (
+                <section
+                  aria-label="ChatGPT web search evidence"
+                  className="space-y-3 border-b border-border pb-3 text-sm [overflow-wrap:anywhere]"
+                >
+                  <WebEvidenceList
+                    projectId={projectId}
+                    observationId={answer.observation.id}
+                    kind="search_results"
+                    status={answer.webEvidence.search_results.status}
+                  />
+                  <WebEvidenceList
+                    projectId={projectId}
+                    observationId={answer.observation.id}
+                    kind="fan_out_queries"
+                    status={answer.webEvidence.fan_out_queries.status}
+                  />
+                </section>
+              )}
+              <h3 className="text-xs font-semibold text-muted-foreground">
+                {followup ? "Original answer citations" : "Citations"} (
+                {citations.length})
+              </h3>
               {!citations.length && (
                 <p className="text-sm text-muted-foreground">
-                  This answer has no citations.
+                  No citations were recorded for this answer.
                 </p>
               )}
               {citations.map((source) => (
                 <div
                   key={source.url}
-                  className="space-y-2 rounded-lg border bg-card p-3 border-border"
+                  className="space-y-1.5 border-b border-border pb-3 last:border-0"
                 >
                   <div className="flex items-center gap-2 text-xs text-muted-foreground">
                     <DomainFavicon domain={source.domain} />
@@ -263,8 +269,12 @@ function AnswerEvidence({
                   </div>
                   <SafeExternalLink
                     url={source.url}
-                    label={source.title || source.url}
-                    className="flex items-start gap-1 break-words text-sm font-medium hover:text-primary hover:underline"
+                    label={
+                      source.title && labelCounts[labelKey(source)] === 1
+                        ? source.title
+                        : source.url
+                    }
+                    className="flex items-start gap-1 text-sm font-medium leading-snug [overflow-wrap:anywhere] hover:text-primary hover:underline"
                   />
                 </div>
               ))}
@@ -287,7 +297,7 @@ function AnswerEvidence({
                 return (
                   <div
                     key={brand.domain}
-                    className="space-y-2 rounded-lg border bg-card p-3 border-border"
+                    className="space-y-1.5 border-b border-border pb-3 last:border-0"
                   >
                     <div className="flex items-center gap-2 text-sm font-medium">
                       <DomainFavicon domain={brand.domain} />
