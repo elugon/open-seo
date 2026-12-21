@@ -161,6 +161,6 @@ export function AnswerMarkdown({ children }: { children: string }) {
 const ANSWER_COMPONENTS = {
   ...MARKDOWN_COMPONENTS,
   img: ({ alt }: { alt?: string }) => (
-    <span className="sr-only">{alt || "Image"}</span>
+    <span className="text-muted-foreground">{alt?.trim() || "Image"}</span>
   ),
 };

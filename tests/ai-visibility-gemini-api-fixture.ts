@@ -223,21 +223,23 @@ export async function verifyGeminiApiPilot({
     await tab.click();
     const list = page.getByRole("region", { name: "API explanations" });
     await expect(list.getByText(prompt, { exact: true })).toHaveCount(1);
-    await expect(
-      list.getByRole("link", { name: /AI explanation.*OpenAI API/ }),
-    ).toBeVisible();
-    await list
-      .getByRole("link", { name: /AI explanation.*OpenAI API/ })
-      .click();
+    const openaiLink = list.getByRole("link", {
+      name: /AI explanation.*OpenAI API/,
+    });
+    await expect(openaiLink).toBeVisible();
+    await openaiLink.click();
     const views = page.getByRole("group", { name: "Answer view" });
+    const followup = page.getByText(apiCases[1].followup, { exact: true });
+    const source = page.getByRole("link", {
+      name: "Original OpenAI API evidence",
+    });
+    await expect(followup).toBeVisible();
     await views.getByText("Sources").click();
-    await expect(
-      page.getByRole("link", { name: "Original OpenAI API evidence" }),
-    ).toHaveAttribute("href", apiCases[1].source);
+    await expect(followup).toBeHidden();
+    await expect(source).toBeVisible();
+    await expect(source).toHaveAttribute("href", apiCases[1].source);
     await views.getByText("Answer").click();
-    await expect(
-      page.getByText(apiCases[1].followup, { exact: true }),
-    ).toBeVisible();
+    await expect(followup).toBeVisible();
     await page.goBack();
     const gemini = apiCases[0];
     await page
