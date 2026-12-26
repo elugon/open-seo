@@ -1,7 +1,7 @@
-import { aiFollowupProviderSchema as followupProvider } from "@/types/schemas/ai-visibility";
 import { z } from "zod";
 import {
   aiEngineSchema as engine,
+  aiFollowupProviderSchema as followupProvider,
   aiScheduleIntervalSchema,
 } from "@/types/schemas/ai-visibility";
 export { aiToolOutput } from "./ai-visibility-tool-output";
@@ -25,6 +25,7 @@ const coverage = z.looseObject({
   failed: count,
   pending: count,
 });
+const answerCoverage = coverage.extend({ noAnswer: count });
 const apiProgress = coverage.extend({ verifiedExplanations: count }).optional();
 const turnStep = z.union([z.literal(1), z.literal(2)]);
 const apiUsage = z.looseObject({
@@ -214,7 +215,7 @@ const observation = z.looseObject({
     .nullable()
     .optional()
     .describe(
-      "Initial-answer collection provider. Null indicates the legacy method.",
+      "Initial-answer collection provider. Null for ordinary tracking, openrouter for API experiments. Other values identify historical follow-up providers.",
     ),
   followupStatus: followupStatus.optional(),
   brands: z.array(
@@ -222,13 +223,17 @@ const observation = z.looseObject({
       name: text,
       domain: text,
       own: flag,
-      mentioned: flag,
-      cited: flag,
-      firstMention: count.nullable(),
+      mentioned: flag.describe("Text match in the initial answer."),
+      cited: flag.describe("Initial citation to this domain or subdomain."),
+      firstMention: count
+        .nullable()
+        .describe("Zero-based UTF-16 offset in the full initial answerText."),
     }),
   ),
   answerStatus: z.enum(["answered", "no_answer"]).nullable(),
-  citationCount: count,
+  citationCount: count.describe(
+    "Initial source count. Older API captures can include consulted pages when consultedSources is missing.",
+  ),
   collectedAt: nullableText,
   error: nullableText,
 });
@@ -250,7 +255,7 @@ export const aiResultsOutput = z.looseObject({
       positionCount: count,
     }),
   ),
-  coverage: coverage.extend({ noAnswer: count }),
+  coverage: answerCoverage,
   appliedFilters: z.looseObject({
     topic: text.optional(),
     engines: z.array(engine).optional(),
@@ -350,7 +355,7 @@ export const aiSourcesOutput = z.looseObject({
   ),
   totalCount: count,
   nextCursor: nullableText,
-  coverage: coverage.extend({ noAnswer: count }),
+  coverage: answerCoverage,
   appliedFilters: aiResultsOutput.shape.appliedFilters.extend({
     ownership: z.enum(["all", "own", "competitor", "other"]),
   }),

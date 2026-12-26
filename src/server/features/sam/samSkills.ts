@@ -25,8 +25,8 @@ const SAM_SURFACE_NOTE = `> Surface note: you are SAM, running inside the OpenSE
 > local filesystem: skip local-folder and file steps.
 >
 > Your project context is already in your system prompt — read it there; there
-> is no get_project_context tool here. Write durable facts about the business
-> back with update_project_context. You have no report tools: skip any step
+> is no get_project_context tool here. Outside read-only audits, save durable
+> facts with update_project_context. You have no report tools: skip any step
 > that says to deliver through the seo-report skill or to save a report, and
 > give the findings in chat, short and scannable.
 > If a skill step needs a tool you don't have (e.g. project creation), say so
