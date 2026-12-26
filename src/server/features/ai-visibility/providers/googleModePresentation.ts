@@ -125,13 +125,15 @@ function proseEdits(block: Block, source: string, edits: Edit[]) {
     const inside = source.slice(open + 2, close);
     const previous = source[open - 1] ?? "";
     const first = open === block.position?.start.offset;
-    // Keep exponentiation literal, e.g. x ** (a - b)** 2.
+    // Unlinked parentheses followed by another operand are ambiguous,
+    // even for words such as "base ** (a - b)** exponent".
     if (
       inside.startsWith(" (") &&
+      !afterLink &&
       ((previous === " " &&
-        !afterLink &&
         !/\p{L}{2} $/u.test(source.slice(Math.max(0, open - 3), open))) ||
-        /^ +\d/.test(source.slice(close + 2)))
+        (!inside.endsWith(":") &&
+          /^[ \t]+[\p{L}\p{N}_]/u.test(source.slice(close + 2))))
     )
       continue;
     if (

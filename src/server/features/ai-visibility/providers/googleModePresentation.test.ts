@@ -48,6 +48,8 @@ it.each([
   "x ** y** + 1",
   "x ** (a + b)** 2",
   "x ** (a - b)** 2",
+  "base ** (a - b)** exponent",
+  "base** (factor)** other",
   "2 ** (n)** 3",
   "Foo ** (a / b)** 2",
   "Use ** and close with**.",
