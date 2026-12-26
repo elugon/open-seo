@@ -59,8 +59,9 @@ export async function verifyGoogleMode(
       answers: [
         {
           answerText: expect.stringMatching(
-            /^Freeletics\s+ofrece planes de entrenamiento\s*$/,
+            /^Freeletics  \(Pro\):\s+ofrece planes de entrenamiento/,
           ),
+          answerMarkdown: expect.stringContaining("**HIIT \\| Down Dog**"),
           observation: {
             brands: [
               {
@@ -85,7 +86,15 @@ export async function verifyGoogleMode(
   const answer = page.getByRole("article", { name: "AI answer" });
   await expect(
     answer.locator("p").filter({ hasText: "Freeletics" }),
-  ).toHaveText("Freeletics ofrece planes de entrenamiento");
+  ).toHaveText("Freeletics (Pro): ofrece planes de entrenamiento");
+  const row = answer.getByRole("row").filter({ hasText: "Down Dog" });
+  await expect(row.getByRole("cell")).toHaveText([
+    "HIIT | Down Dog",
+    "Medio",
+    "Esterilla",
+    "Gratis",
+  ]);
+  await expect(row.locator("strong")).toHaveText("HIIT | Down Dog");
   await expect(
     answer.getByRole("link", { name: "Freeletics" }),
   ).toHaveAttribute("href", url);

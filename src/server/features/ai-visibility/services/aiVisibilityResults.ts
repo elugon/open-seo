@@ -20,7 +20,8 @@ import {
   type RunRow,
 } from "../repositories/AiVisibilityRepository";
 import type { ObservationWithPrompt } from "../repositories/AiVisibilityRepository";
-import { answerContent } from "../providers/answerContent";
+import { answerContent, GOOGLE_MODE_VERSION } from "../providers/answerContent";
+import { googleModePresentation } from "../providers/googleModePresentation";
 import { AiVisibilityError } from "./aiVisibilityErrors";
 import {
   loadWebEvidencePage,
@@ -173,7 +174,12 @@ export async function loadAiEvidenceBatch(
       withCosts.run?.status,
       withCosts.run?.followups,
       result.rows.map((row) => [row.id, row.status, row.collectedAt]),
-      set.observations.map((o) => o.processingVersion),
+      // Do not mix pre-fix and corrected Markdown across a batch cursor.
+      set.observations.map((o) =>
+        usesGooglePresentation(o)
+          ? [o.processingVersion, "google-markdown-v1"]
+          : o.processingVersion,
+      ),
     ]),
   );
   if (input.cursor && (expected !== revision || start >= result.totalCount))
@@ -260,6 +266,15 @@ async function fullAnswersForRows(
   return { result: { ...result, run: runWithCosts }, answers };
 }
 
+function usesGooglePresentation(o: ObservationWithPrompt) {
+  return (
+    o.engine === "google_ai_mode" &&
+    o.methodology === null &&
+    (o.processingVersion === null ||
+      o.processingVersion === GOOGLE_MODE_VERSION)
+  );
+}
+
 function answerView(
   observation: ObservationWithPrompt,
   run: RunRow,
@@ -270,16 +285,18 @@ function answerView(
   const row = aiObservationRows([observation], evidence)[0];
   if (followup) row.followupStatus = followup.status;
   const apiPages = hasApiSourceCapture(observation) ? webItems : undefined;
+  const google = usesGooglePresentation(observation);
   const { answerMarkdown, answerText } = answerContent(
     observation.answerMarkdown,
-    observation.engine === "google_ai_mode" && observation.methodology === null
-      ? observation.processingVersion
-      : null,
+    google ? observation.processingVersion : null,
   );
   return {
     observation: row,
     answerText,
-    answerMarkdown,
+    answerMarkdown:
+      google && answerMarkdown
+        ? googleModePresentation(answerMarkdown)
+        : answerMarkdown,
     ...(apiPages && {
       consultedSources: evidenceItems(apiPages, "search_results"),
     }),

@@ -156,7 +156,14 @@ createServer(async (req, res) => {
     if (!taskRequest.success) return json({}, 400);
     const [task] = taskRequest.data;
     const markdown = path.endsWith("/google/ai_mode/live/advanced")
-      ? "Freeletics[Freeletics](https://www.freeletics.com/) [Inicio del resaltado] ofrece planes de entrenamiento [Fin del resaltado]"
+      ? [
+          "Freeletics[Freeletics](https://www.freeletics.com/) ** (Pro):** [Inicio del resaltado] ofrece planes de entrenamiento [Fin del resaltado]",
+          "",
+          "| App | Nivel | Equipo | Precio |",
+          "|---|---|---|---|",
+          "| Básica | Inicial | Ninguno | 2 € |",
+          "| **HIIT | Down Dog** | Medio | Esterilla | Gratis |",
+        ].join("\n")
       : `Web answer for ${task.keyword}.`;
     return json({
       status_code: 20000,
