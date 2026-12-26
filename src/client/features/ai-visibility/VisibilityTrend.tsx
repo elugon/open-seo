@@ -19,7 +19,7 @@ import { trendSeries, VisibilityTrendChart } from "./VisibilityTrendChart";
 import {
   AiQueryError,
   aiTrendQueryOptions,
-  type aiTrackingSurfaces,
+  aiTrackingSurfaces,
   type AiTrackingSurface,
   DEFAULT_AI_TREND_DAYS,
 } from "./shared";
@@ -53,25 +53,20 @@ function notice(trend: AiTrend, collecting: boolean) {
 export function VisibilityTrend({
   projectId,
   collecting,
-  surfaces,
 }: {
   projectId: string;
   collecting: boolean;
-  surfaces: ReturnType<typeof aiTrackingSurfaces>;
 }) {
   const [days, setDays] = useState(DEFAULT_AI_TREND_DAYS);
   const [surface, setSurface] = useState<AiTrackingSurface>("web");
-  const selectedSurface = surfaces.some(({ value }) => value === surface)
-    ? surface
-    : "web";
-  const query = useQuery(
-    aiTrendQueryOptions(
-      projectId,
-      days,
-      selectedSurface === "web" ? undefined : selectedSurface,
-    ),
-  );
+  const selectedApi = surface === "web" ? undefined : surface;
+  const query = useQuery(aiTrendQueryOptions(projectId, days, selectedApi));
   const trend = query.data;
+  // Keep the selected API visible when switching to an empty date range.
+  const surfaces = aiTrackingSurfaces(null, [
+    ...(trend?.availableApiEngines ?? []),
+    ...(selectedApi ? [selectedApi] : []),
+  ]);
   const message = trend && notice(trend, collecting);
   // Incomplete collection and a changed scope need attention; missing history does not.
   const warning =
@@ -94,7 +89,7 @@ export function VisibilityTrend({
           <SegmentedToggle
             showLabels
             items={surfaces}
-            value={selectedSurface}
+            value={surface}
             onChange={setSurface}
           />
         )}

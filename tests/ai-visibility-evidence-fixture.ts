@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { expect } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import { z } from "zod";
 import { structured, type McpCallResult } from "./mcp-isolation/mcp";
 
@@ -28,10 +28,12 @@ export async function verifyEvidenceBatch(
     name: string,
     args: Record<string, unknown>,
   ) => Promise<McpCallResult>,
+  page: Page,
 ) {
   const tracker = randomUUID();
   const runId = randomUUID();
-  const now = new Date().toISOString();
+  const oldest = Date.now() - 12 * 86_400_000;
+  const now = new Date(oldest).toISOString();
   const api = ["gemini_api", "openai_api"];
   const statements = [
     `INSERT INTO ai_trackers (id, project_id, created_at) VALUES ('${tracker}', '${projectId}', '${now}')`,
@@ -53,6 +55,17 @@ export async function verifyEvidenceBatch(
         statements.push(`INSERT INTO ai_followups (observation_id, prompt, version, brand_name, brand_domain, price_micros, status, answer_markdown, original_model, original_model_provider, followup_model, followup_model_provider, model_verification)
           VALUES ('${id}', '${question}', 1, 'Owner', 'example.com', 50000, 'completed', 'Explicación ${key}', '${engine}', 'Provider', '${engine}', 'Provider', 'verified')`);
     }
+  }
+  for (let day = 1; day <= 11; day++) {
+    const webRun = randomUUID();
+    const at = new Date(oldest + day * 86_400_000).toISOString();
+    statements.push(
+      `INSERT INTO ai_runs (id, tracker_id, project_id, trigger, status, location_code, language_code, created_at, completed_at)
+       VALUES ('${webRun}', '${tracker}', '${projectId}', 'scheduled', 'completed', 2724, 'es', '${at}', '${at}')`,
+      `INSERT INTO ai_observations (id, run_id, prompt_id, engine, branded, status, collected_at, answer_markdown)
+       SELECT '${randomUUID()}', '${webRun}', id, 'chatgpt', 0, 'completed', '${at}', 'Web only'
+       FROM ai_prompts WHERE tracker_id='${tracker}' AND text='¿Ejercicio 1?'`,
+    );
   }
   seed(statements);
   const tool = "get_ai_visibility_results";
@@ -101,4 +114,21 @@ export async function verifyEvidenceBatch(
     } while (cursor);
   }
   expect(expected.size).toBe(0);
+  await page.goto(`/p/${projectId}/ai-visibility?tab=explanations`);
+  const history = page.getByRole("region", { name: "Explanation history" });
+  await history.getByRole("button", { name: "Load older runs" }).click();
+  await expect(
+    history.getByRole("link", { name: /AI explanation.*OpenAI API/ }),
+  ).toHaveCount(25);
+  await expect(
+    history.getByRole("link", { name: /AI explanation.*Gemini API/ }),
+  ).toHaveCount(25);
+  const archived = history.getByRole("link", {
+    name: /AI explanation.*OpenAI API.*¿Ejercicio 1\?/,
+  });
+  await archived.click();
+  await expect(page.getByText(/^Explicación openai_api:/)).toBeVisible();
+  expect(new URL(page.url()).searchParams.get("runId")).toBe(runId);
+  await page.getByRole("link", { name: "All explanations" }).click();
+  await expect(archived).toBeVisible();
 }

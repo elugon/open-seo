@@ -4,7 +4,7 @@ import {
   aiEngineSchema as engine,
   aiScheduleIntervalSchema,
 } from "@/types/schemas/ai-visibility";
-import { optionalMetaOutputSchema } from "@/server/mcp/output-schemas";
+export { aiToolOutput } from "./ai-visibility-tool-output";
 export { aiTrendOutput } from "./ai-visibility-trend-output";
 
 const text = z.string();
@@ -44,6 +44,12 @@ export const aiRunOutput = z.looseObject({
   createdAt: text,
   completedAt: nullableText,
   pollAfterSeconds: count,
+  explanationEngines: z
+    .array(engine)
+    .optional()
+    .describe(
+      "Engines with completed explanations in this tracker history entry.",
+    ),
   followups: coverage
     .extend({ unavailable: count, unconfirmed: count })
     .optional(),
@@ -86,9 +92,15 @@ export const aiTrackerOutput = z.looseObject({
       enabled: flag,
       followupsEnabled: flag.optional(),
       followupsMaxCostUsd: money.nullable().optional(),
-      geminiApiEnabled: flag.optional(),
+      geminiApiEnabled: flag
+        .optional()
+        .describe("Legacy saved flag. New Gemini API collections are retired."),
       geminiApiMaxCostUsd: money.nullable().optional(),
-      openaiApiEnabled: flag.optional(),
+      openaiApiEnabled: flag
+        .optional()
+        .describe(
+          "Permission for explicit manual experiments only. Check availability and estimate the selected prompts before running.",
+        ),
       openaiApiMaxCostUsd: money.nullable().optional(),
       locationCode: count,
       languageCode: text,
@@ -150,6 +162,11 @@ const apiEstimate = z
   })
   .optional();
 export const aiCostOutput = z.looseObject({
+  experimentRevision: text
+    .optional()
+    .describe(
+      "Identifies the market, engines and selected prompts of a ready manual experiment.",
+    ),
   promptCount: count,
   engineCount: count,
   observations: count,
@@ -346,36 +363,6 @@ export const aiExportOutput = z.looseObject({
   format: z.enum(["json", "csv"]),
 });
 
-// A root object keeps MCP's output contract compatible with SDK clients while
-// retaining a concrete schema for every successful payload and safe error.
-export function aiToolOutput<T extends z.ZodType>(data: T) {
-  return z
-    .looseObject({
-      status: z.enum(["success", "error"]),
-      data: data.optional(),
-      code: text.optional(),
-      message: text.optional(),
-      recovery: text.optional(),
-      runId: text.optional(),
-      ...optionalMetaOutputSchema,
-    })
-    .superRefine((value, ctx) => {
-      if (value.status === "success" && value.data === undefined)
-        ctx.addIssue({
-          code: "custom",
-          message: "Success requires data",
-          path: ["data"],
-        });
-      if (
-        value.status === "error" &&
-        (!value.code || !value.message || !value.recovery)
-      )
-        ctx.addIssue({
-          code: "custom",
-          message: "Error requires code, message, and recovery",
-        });
-    });
-}
 export const aiPromptResearchOutput = z.looseObject({
   keyword: text,
   prompts: z.array(

@@ -2,7 +2,11 @@ import { QueryClient } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getAiVisibilityTracker } from "@/serverFunctions/ai-visibility";
 import type { AiRun, AiTrackerState } from "@/shared/ai-visibility";
-import { aiTrackerQueryOptions, aiVisibilityKey } from "./shared";
+import {
+  aiTrackerQueryOptions,
+  aiTrackingSurfaces,
+  aiVisibilityKey,
+} from "./shared";
 
 vi.mock("@/serverFunctions/ai-visibility", () => ({
   getAiVisibilityTracker: vi.fn(),
@@ -34,4 +38,12 @@ describe("AI visibility tracker query", () => {
     await client.fetchQuery({ ...aiTrackerQueryOptions("p1"), staleTime: 0 });
     expect(client.getQueryState(trend)?.isInvalidated).toBe(false);
   });
+});
+
+it("keeps historical API series out of a newer web run’s prompt filters", () => {
+  const [web] = tracker("completed").recentRuns;
+  expect(aiTrackingSurfaces(web).map(({ value }) => value)).toEqual(["web"]);
+  expect(
+    aiTrackingSurfaces(web, ["openai_api"]).map(({ value }) => value),
+  ).toEqual(["web", "openai_api"]);
 });

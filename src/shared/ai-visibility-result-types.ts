@@ -1,5 +1,6 @@
 import type {
   AiEngine,
+  DiagnosticApiEngine,
   AiFollowup,
   AiFollowupProvider,
   AiFollowupStatus,
@@ -164,6 +165,8 @@ export type AiTrendComparison =
   | "no_previous"
   | "no_data";
 export interface AiTrend {
+  /** API observations in either period, independent of the selected series and follow-up status. */
+  availableApiEngines?: DiagnosticApiEngine[];
   methodologies?: (AiFollowupProvider | null)[];
   days: number;
   comparison: AiTrendComparison;

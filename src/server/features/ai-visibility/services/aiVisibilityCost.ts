@@ -2,7 +2,11 @@ import { usdMicros } from "@/shared/ai-visibility";
 import type { ConfigurationRows } from "../repositories/AiVisibilityRepository";
 import { AiVisibilityRepository as repo } from "../repositories/AiVisibilityRepository";
 import { AiVisibilityError } from "./aiVisibilityErrors";
-import { activeAiPrompts, aiScope } from "./aiVisibilityConfiguration";
+import {
+  activeAiPrompts,
+  aiScope,
+  aiExperimentRevision,
+} from "./aiVisibilityConfiguration";
 import { isHostedServerAuthMode } from "@/server/lib/runtime-env";
 import {
   aiEngineUsesModelApi,
@@ -68,11 +72,11 @@ export function aiCostForAnswers(
   };
 }
 
-async function quoteGeminiApi(
+async function quoteOpenAiApi(
   tracker: ConfigurationRows["tracker"],
   observations: number,
-  engine: DiagnosticApiEngine,
 ) {
+  const engine = "openai_api";
   const { access, reason } = await getGeminiApiAccess(tracker, engine);
   const pricing = access ? await getGeminiApiPricing(access, { engine }) : null;
   if (!pricing)
@@ -102,18 +106,20 @@ async function quoteGeminiApi(
 export async function quoteAiCheck(
   config: ConfigurationRows,
   scope = aiScope(config),
+  quotePermission = false,
 ) {
+  // Scheduled collection always uses the entire web tracker. A manual selection
+  // only changes the one-off quote, never the monthly budget.
+  const scheduledPrompts = activeAiPrompts(config);
   const legacyEngines = scope.engines.filter(
     (engine) => !aiEngineIsDiagnosticApi(engine),
   );
   const { tracker } = config;
-  const [hosted, geminiApi, openaiApi, dataforseoReady] = await Promise.all([
+  const experiment = scope.engines.includes("openai_api");
+  const [hosted, openaiApi, dataforseoReady] = await Promise.all([
     isHostedServerAuthMode(),
-    scope.engines.includes("gemini_api")
-      ? quoteGeminiApi(tracker, scope.prompts.length, "gemini_api")
-      : null,
-    scope.engines.includes("openai_api")
-      ? quoteGeminiApi(tracker, scope.prompts.length, "openai_api")
+    experiment || quotePermission
+      ? quoteOpenAiApi(tracker, scope.prompts.length)
       : null,
     legacyEngines.length ? hasDataforseoAccess() : true,
   ]);
@@ -122,7 +128,7 @@ export async function quoteAiCheck(
     warnings.push(
       "Web conversation providers were retired. Web tracking uses DataForSEO.",
     );
-  if ((geminiApi || openaiApi) && !dataforseoReady)
+  if (openaiApi && !dataforseoReady)
     warnings.push("DataForSEO is required for regular tracking.");
   const observations = scope.prompts.length;
   const providerBreakdown: NonNullable<AiCostEstimate["providerBreakdown"]> =
@@ -134,30 +140,26 @@ export async function quoteAiCheck(
       units: observations,
       unit: "answers",
       scheduledUsd:
-        (usdMicros(aiAnswerUsd(engine, "queued")) * observations) / 1e6,
+        (usdMicros(aiAnswerUsd(engine, "queued")) * scheduledPrompts.length) /
+        1e6,
       manualUsd: (usdMicros(aiAnswerUsd(engine, "live")) * observations) / 1e6,
     }));
-  for (const [engine, api] of [
-    ["gemini_api", geminiApi],
-    ["openai_api", openaiApi],
-  ] as const) {
-    if (!api?.ready) continue;
-    const usd = api.totalMicros / 1e6;
+  if (experiment && openaiApi?.ready) {
     providerBreakdown.push({
-      engine,
+      engine: "openai_api",
       provider: "openrouter",
       observations,
       followups: observations,
       units: observations * 2,
       unit: "turns",
-      scheduledUsd: usd,
-      manualUsd: usd,
-      searchUsd: api.searchUsd,
+      scheduledUsd: 0,
+      manualUsd: openaiApi.totalMicros / 1e6,
+      searchUsd: openaiApi.searchUsd,
     });
   }
   const legacy = {
     scheduled: aiCostForAnswers(
-      scope.prompts.flatMap(() => legacyEngines),
+      scheduledPrompts.flatMap(() => legacyEngines),
       hosted,
       "queued",
     ),
@@ -167,76 +169,71 @@ export async function quoteAiCheck(
       "live",
     ),
   };
-  const fullCost = (mode: keyof typeof legacy) => {
-    const apiMicros =
-      (geminiApi?.totalMicros ?? 0) + (openaiApi?.totalMicros ?? 0);
-    return {
-      ...legacy[mode],
-      providerCostUsd:
-        (usdMicros(legacy[mode].providerCostUsd) + apiMicros) / 1e6,
-      costUsd: (usdMicros(legacy[mode].costUsd) + apiMicros) / 1e6,
-    };
-  };
+  const apiMicros = experiment ? (openaiApi?.totalMicros ?? 0) : 0;
   return {
     scope,
     hosted,
     dataforseoReady,
     warnings,
-    geminiApi,
     openaiApi,
     providerBreakdown,
     legacy,
-    scheduled: fullCost("scheduled"),
-    manual: fullCost("manual"),
+    scheduled: legacy.scheduled,
+    manual: {
+      ...legacy.manual,
+      providerCostUsd:
+        (usdMicros(legacy.manual.providerCostUsd) + apiMicros) / 1e6,
+      costUsd: (usdMicros(legacy.manual.costUsd) + apiMicros) / 1e6,
+    },
   };
 }
 
-/** Existing approvals may continue through settings edits that add no spend. */
-export function geminiApiApprovalRequired(
+/** A saved limit permits an experiment. It never schedules a purchase. */
+export function openAiApprovalRequired(
   current: ConfigurationRows | null,
   next: ConfigurationRows,
-  engine: DiagnosticApiEngine = "gemini_api",
 ) {
-  const { tracker } = next;
-  const enabled =
-    engine === "gemini_api" ? "geminiApiEnabled" : "openaiApiEnabled";
-  const cap =
-    engine === "gemini_api"
-      ? "geminiApiMaxCostMicros"
-      : "openaiApiMaxCostMicros";
-  if (!tracker[enabled]) return false;
   return (
-    !current?.tracker[enabled] ||
-    tracker[cap] !== current.tracker[cap] ||
-    tracker.locationCode !== current.tracker.locationCode ||
-    tracker.languageCode !== current.tracker.languageCode ||
-    activeAiPrompts(next).length > activeAiPrompts(current).length
+    next.tracker.openaiApiEnabled &&
+    (!current?.tracker.openaiApiEnabled ||
+      next.tracker.openaiApiMaxCostMicros !==
+        current.tracker.openaiApiMaxCostMicros)
   );
 }
 
-export function requireGeminiApiQuote(
-  quote: Awaited<ReturnType<typeof quoteAiCheck>>,
-  capMicros?: number | null,
-  engine: DiagnosticApiEngine = "gemini_api",
+export function requireOpenAiQuote(
+  api: Awaited<ReturnType<typeof quoteOpenAiApi>>,
+  capMicros: number | null,
 ) {
-  const geminiApi = engine === "gemini_api" ? quote.geminiApi : quote.openaiApi;
-  const label = AI_ENGINE_LABELS[engine];
-  if (!geminiApi?.ready)
+  if (!api.ready)
+    throw new AiVisibilityError("PROVIDER_NOT_CONFIGURED", api.reason);
+  if (capMicros === null || api.totalMicros > capMicros)
     throw new AiVisibilityError(
-      "PROVIDER_NOT_CONFIGURED",
-      geminiApi?.reason ?? `Enable ${label} before collecting conversations.`,
+      "OPENAI_API_COST_LIMIT_EXCEEDED",
+      "Review the updated OpenAI API estimate and approve a new maximum before collecting conversations.",
     );
-  if (
-    capMicros !== undefined &&
-    (capMicros === null || geminiApi.totalMicros > capMicros)
-  )
-    throw new AiVisibilityError(
-      engine === "openai_api"
-        ? "OPENAI_API_COST_LIMIT_EXCEEDED"
-        : "GEMINI_API_COST_LIMIT_EXCEEDED",
-      `Review the updated ${label} estimate and approve a new maximum before collecting conversations.`,
-    );
-  return geminiApi;
+  return api;
+}
+
+export async function approveOpenAiLimit(config: ConfigurationRows) {
+  const api = await quoteOpenAiApi(
+    config.tracker,
+    aiScope(config).prompts.length,
+  );
+  requireOpenAiQuote(api, config.tracker.openaiApiMaxCostMicros);
+}
+
+function needsApproval(
+  openaiApi: Awaited<ReturnType<typeof quoteOpenAiApi>> | null,
+  maxMicros: number | null,
+  approvalRequired: boolean,
+) {
+  return (
+    openaiApi &&
+    (approvalRequired ||
+      maxMicros === null ||
+      (openaiApi.ready && openaiApi.totalMicros > maxMicros))
+  );
 }
 
 export async function estimateCost(
@@ -251,54 +248,77 @@ export async function estimateCost(
       "TRACKER_REQUIRED",
       "Set your project's website and pass proposed prompts, or save tracking before estimating.",
     );
-  const quote = await quoteAiCheck(config, aiScope(config, input.promptIds));
-  const {
-    scope,
-    hosted,
-    geminiApi,
-    openaiApi,
-    scheduled: cost,
-    manual: runNow,
-  } = quote;
+  if (input.experiment && input.patch)
+    throw new AiVisibilityError(
+      "INVALID_PROMPT_SELECTION",
+      "Save tracker changes before estimating a manual experiment.",
+    );
+  const approvalRequired =
+    openAiApprovalRequired(current, config) ||
+    (input.patch?.openaiApiEnabled === true &&
+      input.patch.openaiApiMaxCostUsd === undefined);
+  if (approvalRequired && input.promptIds)
+    throw new AiVisibilityError(
+      "INVALID_PROMPT_SELECTION",
+      "Estimate the OpenAI API permission across all active prompts before selecting a manual experiment.",
+    );
+  const quote = await quoteAiCheck(
+    config,
+    aiScope(config, input.promptIds, input.experiment),
+    approvalRequired,
+  );
+  const { scope, hosted, openaiApi, scheduled: cost, manual: runNow } = quote;
   const observations = scope.prompts.length * scope.engines.length;
   const followupsEnabled = !!config.tracker.followupsEnabled;
   const liveEngines = scope.engines.filter(aiEngineUsesModelApi);
   const scheduleInterval =
     input.scheduleInterval ?? current?.tracker.scheduleInterval ?? "weekly";
   const checksPerMonth = aiScheduledChecksPerMonth(scheduleInterval);
-  const describeApi = (engine: DiagnosticApiEngine, api: typeof geminiApi) =>
-    api
-      ? {
-          ready: api.ready,
-          approvalRequired: geminiApiApprovalRequired(current, config, engine),
-          reason: api.reason,
-          pairUsd: api.pairMicros === null ? null : api.pairMicros / 1e6,
-          estimatedUsd: api.totalMicros === null ? null : api.totalMicros / 1e6,
-          searchUsd: api.searchUsd,
-          observations: api.observations,
-          legacyReady: quote.dataforseoReady,
-          legacyScheduledUsd: quote.legacy.scheduled.costUsd,
-          legacyManualUsd: quote.legacy.manual.costUsd,
-        }
-      : undefined;
+  const apiApproval = needsApproval(
+    openaiApi,
+    config.tracker.openaiApiMaxCostMicros,
+    approvalRequired,
+  );
   return {
+    experimentRevision:
+      input.experiment &&
+      openaiApi?.ready &&
+      !apiApproval &&
+      quote.dataforseoReady
+        ? await aiExperimentRevision(
+            config,
+            scope,
+            await repo.getProject(input.projectId),
+          )
+        : undefined,
     promptCount: scope.prompts.length,
     engineCount: scope.engines.length,
     observations,
     webReady: quote.dataforseoReady,
-    ...(followupsEnabled || geminiApi || openaiApi
+    ...(followupsEnabled || openaiApi
       ? {
-          followupCount:
-            (geminiApi?.observations ?? 0) + (openaiApi?.observations ?? 0),
+          followupCount: input.experiment ? scope.prompts.length : 0,
           followupsReady:
-            !followupsEnabled &&
-            (geminiApi?.ready ?? true) &&
-            (openaiApi?.ready ?? true),
+            !!openaiApi?.ready && !(input.experiment && apiApproval),
           providerBreakdown: quote.providerBreakdown,
         }
       : {}),
-    geminiApi: describeApi("gemini_api", geminiApi),
-    openaiApi: describeApi("openai_api", openaiApi),
+    openaiApi: openaiApi
+      ? {
+          ready: openaiApi.ready,
+          approvalRequired: !!apiApproval,
+          reason: openaiApi.reason,
+          pairUsd:
+            openaiApi.pairMicros === null ? null : openaiApi.pairMicros / 1e6,
+          estimatedUsd:
+            openaiApi.totalMicros === null ? null : openaiApi.totalMicros / 1e6,
+          searchUsd: openaiApi.searchUsd,
+          observations: openaiApi.observations,
+          legacyReady: quote.dataforseoReady,
+          legacyScheduledUsd: quote.legacy.scheduled.costUsd,
+          legacyManualUsd: quote.legacy.manual.costUsd,
+        }
+      : undefined,
     ...cost,
     runNowCostUsd: runNow.costUsd,
     runNowCostCredits: runNow.costCredits,
@@ -308,38 +328,30 @@ export async function estimateCost(
     currency: "USD",
     warnings: [
       ...quote.warnings,
-      ...(
-        [
-          ["gemini_api", geminiApi],
-          ["openai_api", openaiApi],
-        ] as const
-      ).flatMap(([engine, api]) =>
-        !api
-          ? []
-          : api.ready
-            ? [
-                `${AI_ENGINE_LABELS[engine]} prices two turns per prompt with a first-turn native search allowance. The actual charge can exceed the estimate.`,
-              ]
-            : [
-                api.reason,
-                `The subtotal excludes ${AI_ENGINE_LABELS[engine]} until it can be priced.`,
-              ],
-      ),
+      ...(openaiApi
+        ? openaiApi.ready
+          ? [
+              input.experiment
+                ? "This manual check adds two OpenAI API turns per prompt. The actual charge can exceed the estimate."
+                : "The OpenAI API permission estimate is separate from all tracking costs. No experiment is selected.",
+            ]
+          : [
+              openaiApi.reason,
+              "The subtotal excludes OpenAI API until it can be priced.",
+            ]
+        : []),
       hosted
         ? "Customer cost uses OpenSEO data credits, including the service markup."
-        : followupsEnabled || geminiApi || openaiApi
+        : followupsEnabled || openaiApi
           ? "Self-hosted: estimates use your provider unit prices. OpenSEO credits are not used."
           : "Self-hosted: cost estimates your own DataForSEO account charges. OpenSEO credits are not used.",
-      `${geminiApi || openaiApi ? "API conversations are estimated separately from regular answers." : "One fresh answer per prompt and engine."} The estimate for "${aiScheduleLabel(scheduleInterval)}" assumes ${checksPerMonth} ${checksPerMonth === 1 ? "check" : "checks"} per month.`,
+      `Scheduled checks collect web answers only. The estimate for "${aiScheduleLabel(scheduleInterval)}" assumes ${checksPerMonth} ${checksPerMonth === 1 ? "check" : "checks"} per month.`,
       ...(liveEngines.length
         ? [
             `${liveEngines.map((e) => AI_ENGINE_LABELS[e]).join(" and ")} ${liveEngines.length === 1 ? "uses" : "use"} live API pricing, which costs more per answer.`,
           ]
         : []),
-      ...(!quote.dataforseoReady &&
-      !followupsEnabled &&
-      !geminiApi &&
-      !openaiApi
+      ...(!quote.dataforseoReady && !followupsEnabled && !openaiApi
         ? [
             "DataForSEO is not configured on this server. Setup is available; collection needs an operator to add its API key.",
           ]

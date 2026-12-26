@@ -17,6 +17,7 @@ import {
   estimateAiCostSchema,
   setAiScheduleSchema,
   runAiCheckSchema,
+  getAiTrackerSchema,
   getAiRunSchema,
   aiPageResultsSchema,
   aiSourcesSchema,
@@ -82,9 +83,9 @@ export const updateAiResearchKeywords = createServerFn({ method: "POST" })
 
 export const getAiVisibilityTracker = createServerFn({ method: "POST" })
   .middleware(requireProjectReadContext)
-  .validator(aiProjectSchema)
-  .handler(({ context }) =>
-    AiVisibilityService.getTracker({ projectId: context.projectId }),
+  .validator(getAiTrackerSchema)
+  .handler(({ data, context }) =>
+    AiVisibilityService.getTracker({ ...data, projectId: context.projectId }),
   );
 
 export const saveAiVisibilityTracker = createServerFn({ method: "POST" })

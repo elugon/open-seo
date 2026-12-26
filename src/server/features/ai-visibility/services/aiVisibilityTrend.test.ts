@@ -123,6 +123,7 @@ describe("loadAiTrend", () => {
       expect(trend.mentions).toMatchObject({ current: 100, previous: 0 });
       expect(trend.citations).toMatchObject({ current: 100, previous: 0 });
       expect(trend.engines.map((row) => row.engine)).toEqual(["gemini"]);
+      expect(trend.availableApiEngines).toEqual([engine]);
       const apiTrend = await loadAiTrend({ ...input, engines: [engine] });
       expect(apiTrend.engines.map((row) => row.engine)).toEqual([engine]);
       expect(apiTrend.mentions).toMatchObject({ current: 0, previous: 100 });

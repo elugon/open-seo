@@ -1,4 +1,4 @@
-import { followupCostUsd } from "./FollowupCostDetails";
+import { followupCostUsd, followupProviderLabel } from "./FollowupCostDetails";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { MARKDOWN_COMPONENTS } from "@/client/components/Markdown";
@@ -26,19 +26,29 @@ export function FollowupEvidence({ followup }: { followup: AiFollowup }) {
   const verified = identity?.status === "verified";
   return (
     <>
-      {followup.provider === "openrouter" && (
-        <div className="flex flex-wrap items-center gap-2">
-          <Badge variant={verified ? "success" : "secondary"}>
-            {verified
-              ? "Same model and provider verified"
-              : "Model identity unverified"}
-          </Badge>
-          {verified && original && original === second && (
-            <span className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
-              {original}
-            </span>
-          )}
-        </div>
+      {followup.provider === "openrouter" ? (
+        <>
+          <p className="text-sm text-muted-foreground">
+            This is the model’s later interpretation of its API answer. Identity
+            verification cannot confirm why a brand was included or left out.
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge variant={verified ? "success" : "secondary"}>
+              {verified
+                ? "Same model and provider verified"
+                : "Model identity unverified"}
+            </Badge>
+            {verified && original && original === second && (
+              <span className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
+                {original}
+              </span>
+            )}
+          </div>
+        </>
+      ) : (
+        <p className="text-sm text-muted-foreground">
+          Legacy web follow-up · {followupProviderLabel(followup.provider)}
+        </p>
       )}
       <details className="rounded-md border border-border bg-muted/25 px-3 text-sm">
         <summary className="cursor-pointer py-2 font-medium">
@@ -96,7 +106,12 @@ export function FollowupEvidence({ followup }: { followup: AiFollowup }) {
       )}
       {followup.sources.length > 0 && (
         <div className="space-y-2">
-          <h4 className="text-xs font-semibold">Follow-up citations</h4>
+          <h4 className="text-xs font-semibold">
+            {followup.provider === "openrouter" &&
+            followup.consultedSources === undefined
+              ? "Follow-up sources · citation status unknown"
+              : "Follow-up citations"}
+          </h4>
           <ol className="list-decimal space-y-2 pl-5">
             {followup.sources.map((source) => (
               <li key={source.url}>

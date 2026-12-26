@@ -50,8 +50,9 @@ export async function getDiagnosticApiAvailability(market: Market) {
   const { access, issue } = await checkDiagnosticApiAccess(market);
   return {
     geminiApiAvailability: {
-      available: !!access,
-      reason: accessIssue(issue, "gemini_api"),
+      available: false,
+      reason:
+        "Gemini API is historical only. Saved conversations remain available.",
     },
     openaiApiAvailability: {
       available: !!access,

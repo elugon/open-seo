@@ -27,11 +27,12 @@ const trendMetric = z.looseObject({
 });
 export const aiTrendOutput = z.looseObject({
   days: count,
+  availableApiEngines: z.array(z.enum(["openai_api", "gemini_api"])).optional(),
   methodologies: z
     .array(followupProvider.nullable())
     .optional()
     .describe(
-      "Collection methods present in the trend. Null indicates the legacy method.",
+      "Collection methods present in the trend. Null indicates ordinary tracking.",
     ),
   comparison: z.enum([
     "comparable",

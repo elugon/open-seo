@@ -9,12 +9,14 @@ import type {
 import { AiVisibilityConversationRepository as conversations } from "../repositories/aiVisibilityConversationRepository";
 import { legacyFollowupBilling } from "./aiVisibilityLegacyBilling";
 
-function publicFollowupStatus(
+export function publicFollowupStatus(
   status: AiFollowup["status"],
-  isGeminiApi: boolean,
+  requiresVerification: boolean,
   verification: string | null,
 ): AiFollowup["status"] {
-  return isGeminiApi && status === "completed" && verification !== "verified"
+  return requiresVerification &&
+    status === "completed" &&
+    verification !== "verified"
     ? "unavailable"
     : status;
 }

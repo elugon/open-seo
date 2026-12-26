@@ -25,6 +25,7 @@ import {
 import { getAiVisibilityAnswer } from "@/serverFunctions/ai-visibility";
 import {
   aiObservationStatusLabel,
+  aiEngineIsDiagnosticApi,
   aiBrandLabel,
   type AiAnswer,
 } from "@/shared/ai-visibility";
@@ -94,15 +95,16 @@ function AnswerEvidence({
       heading.current?.scrollIntoView({ block: "start" });
     }
   }, [explanation]);
+  const mixedSources =
+    aiEngineIsDiagnosticApi(answer.observation.engine) &&
+    answer.consultedSources === undefined;
   const citations = answer.sources;
   // Providers often use the same link text for different pages on one site.
   const labelCounts = countBy(citations, labelKey);
   const followup =
     answer.followup || explanation ? (
       <section
-        className={
-          explanation ? "space-y-3" : "space-y-3 border-t border-border pt-5"
-        }
+        className="space-y-3 border-t border-border pt-5"
         aria-label="AI explanation"
       >
         <h3
@@ -183,12 +185,7 @@ function AnswerEvidence({
           data-ph-mask
         >
           {explanation && (
-            <>
-              {followup}
-              <h3 className="border-t border-border pt-5 text-sm font-semibold">
-                Original answer
-              </h3>
-            </>
+            <h3 className="text-sm font-semibold">Original answer</h3>
           )}
           {answer.answerMarkdown ? (
             <AnswerMarkdown>{answer.answerMarkdown}</AnswerMarkdown>
@@ -201,7 +198,7 @@ function AnswerEvidence({
               a negative brand result.
             </p>
           )}
-          {!explanation && followup}
+          {followup}
           {!explanation && answer.followupUnavailableReason && (
             <p className="text-xs text-muted-foreground">
               {answer.followupUnavailableReason}
@@ -224,6 +221,43 @@ function AnswerEvidence({
               <TabsTrigger value="brands">Brands</TabsTrigger>
             </TabsList>
             <TabsContent value="citations" className="space-y-3" data-ph-mask>
+              <h3 className="text-xs font-semibold text-muted-foreground">
+                {mixedSources
+                  ? "Original answer sources"
+                  : "Original answer citations"}{" "}
+                ({citations.length})
+              </h3>
+              {mixedSources && (
+                <p className="text-sm text-muted-foreground">
+                  This historical API capture did not distinguish citations from
+                  consulted pages. Citation status is unknown.
+                </p>
+              )}
+              {!mixedSources && !citations.length && (
+                <p className="text-sm text-muted-foreground">
+                  No citations were recorded for this answer.
+                </p>
+              )}
+              {citations.map((source) => (
+                <div
+                  key={source.url}
+                  className="space-y-1.5 border-b border-border pb-3 last:border-0"
+                >
+                  <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                    <DomainFavicon domain={source.domain} />
+                    <span className="truncate">{source.domain}</span>
+                  </div>
+                  <SafeExternalLink
+                    url={source.url}
+                    label={
+                      source.title && labelCounts[labelKey(source)] === 1
+                        ? source.title
+                        : source.url
+                    }
+                    className="flex items-start gap-1 text-sm font-medium leading-snug [overflow-wrap:anywhere] hover:text-primary hover:underline"
+                  />
+                </div>
+              ))}
               {answer.consultedSources && (
                 <ConsultedSources
                   sources={answer.consultedSources}
@@ -249,40 +283,13 @@ function AnswerEvidence({
                   />
                 </section>
               )}
-              <h3 className="text-xs font-semibold text-muted-foreground">
-                {followup ? "Original answer citations" : "Citations"} (
-                {citations.length})
-              </h3>
-              {!citations.length && (
-                <p className="text-sm text-muted-foreground">
-                  No citations were recorded for this answer.
-                </p>
-              )}
-              {citations.map((source) => (
-                <div
-                  key={source.url}
-                  className="space-y-1.5 border-b border-border pb-3 last:border-0"
-                >
-                  <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                    <DomainFavicon domain={source.domain} />
-                    <span className="truncate">{source.domain}</span>
-                  </div>
-                  <SafeExternalLink
-                    url={source.url}
-                    label={
-                      source.title && labelCounts[labelKey(source)] === 1
-                        ? source.title
-                        : source.url
-                    }
-                    className="flex items-start gap-1 text-sm font-medium leading-snug [overflow-wrap:anywhere] hover:text-primary hover:underline"
-                  />
-                </div>
-              ))}
             </TabsContent>
             <TabsContent value="brands" className="space-y-3">
               <p className="text-xs text-muted-foreground">
-                Mentions appear in the answer text. Citations link to the
-                brand’s domain.
+                Mentions appear in the answer text.{" "}
+                {mixedSources
+                  ? "Citation status is unknown for this historical API capture."
+                  : "Citations link to the brand’s domain."}
               </p>
               {!answer.observation.brands.length && (
                 <p className="text-sm text-muted-foreground">
@@ -311,7 +318,9 @@ function AnswerEvidence({
                     {answered && (
                       <div className="flex flex-wrap gap-1.5">
                         <AiMatchBadge value={brand.mentioned} />
-                        <AiMatchBadge value={brand.cited} positive="Cited" />
+                        {!mixedSources && (
+                          <AiMatchBadge value={brand.cited} positive="Cited" />
+                        )}
                       </div>
                     )}
                     {spans.length > 0 && answer.answerText && (

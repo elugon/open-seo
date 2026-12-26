@@ -71,7 +71,7 @@ export function PromptList({
       resetScroll: false,
       search: (prev) => ({ ...prev, surface: value }),
     });
-  const availableSurfaces = aiTrackingSurfaces(state.tracker, currentRun);
+  const availableSurfaces = aiTrackingSurfaces(currentRun);
   const selectedSurface = availableSurfaces.some(
     ({ value }) => value === surface,
   )

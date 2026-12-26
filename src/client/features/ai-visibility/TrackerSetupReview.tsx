@@ -51,7 +51,7 @@ export function TrackerSetupReview({
       <p className="text-sm text-muted-foreground">
         Review your changes before saving.{" "}
         {enabled
-          ? "These settings apply to your enabled schedule."
+          ? "Your schedule collects web answers only."
           : creating
             ? "Tracking runs weekly. The first check is a week from now; use Run now for results sooner."
             : "Track weekly to collect fresh answers once a week. A tracker that has never run on a schedule also runs its first check now."}
@@ -110,7 +110,8 @@ export function TrackerSetupReview({
       )}
       <div className="space-y-1 rounded-lg bg-muted/60 p-4 text-sm">
         <p>
-          Each run collects <strong>{review.estimate.observations}</strong>{" "}
+          Each scheduled check collects{" "}
+          <strong>{review.estimate.observations}</strong>{" "}
           {review.estimate.observations === 1 ? "answer" : "answers"} for{" "}
           <strong>
             {review.estimate.followupCount ||
@@ -180,9 +181,9 @@ export function TrackerSetupReview({
 
 function TrackingSwitchReview({ patch }: { patch: AiTrackerPatch }) {
   const values = [
-    { label: "AI explanations", enabled: patch.followupsEnabled },
-    { label: "Gemini API · OpenRouter", enabled: patch.geminiApiEnabled },
-    { label: "OpenAI API · OpenRouter", enabled: patch.openaiApiEnabled },
+    { label: "Legacy web follow-ups", enabled: patch.followupsEnabled },
+    { label: "Legacy Gemini API permission", enabled: patch.geminiApiEnabled },
+    { label: "Manual OpenAI API experiments", enabled: patch.openaiApiEnabled },
   ];
   return values.map(({ label, enabled }) =>
     enabled === undefined ? null : (

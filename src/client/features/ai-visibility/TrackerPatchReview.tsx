@@ -47,9 +47,6 @@ export function TrackerPatchReview({
   const needsEstimate = Boolean(
     state.tracker?.enabled ||
     state.tracker?.followupsEnabled ||
-    state.tracker?.geminiApiEnabled ||
-    patch.geminiApiEnabled ||
-    state.tracker?.openaiApiEnabled ||
     patch.openaiApiEnabled,
   );
   const estimate = useQuery({

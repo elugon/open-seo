@@ -39,7 +39,6 @@ import {
   AiQueryError,
   isRunPending,
   aiVisibilityKey,
-  aiTrackingSurfaces,
   useAiRunProgress,
   useAiVisibilityTracker,
 } from "./shared";
@@ -122,6 +121,7 @@ function PromptTrackingContent({
   const activePrompts = state.prompts.filter(
     (prompt) => !prompt.archived && !prompt.paused,
   );
+  const activePromptIds = activePrompts.map((prompt) => prompt.id);
   const saved = (next: AiTrackerState, run?: AiRun, closeEditor = true) => {
     queryClient.setQueryData([...aiVisibilityKey(projectId), "tracker"], next);
     void queryClient.invalidateQueries({
@@ -252,15 +252,7 @@ function PromptTrackingContent({
                 )
               )}
             </div>
-            <VisibilityTrend
-              projectId={projectId}
-              collecting={busy}
-              surfaces={aiTrackingSurfaces(
-                tracker,
-                progress.run,
-                state.recentRuns,
-              )}
-            />
+            <VisibilityTrend projectId={projectId} collecting={busy} />
             <PromptTrackingTabs projectId={projectId} tab={tab} />
             {tab === "prompts" && (
               <PromptList
@@ -280,6 +272,7 @@ function PromptTrackingContent({
               <ExplanationsTab
                 projectId={projectId}
                 runs={state.recentRuns}
+                nextBeforeRunId={state.nextBeforeRunId}
                 currentRun={progress.run}
               />
             )}
@@ -332,6 +325,15 @@ function PromptTrackingContent({
       )}
       {costMode && tracker && (
         <TrackingCostReview
+          key={[
+            projectId,
+            tab,
+            costMode,
+            tracker.openaiApiEnabled,
+            engines,
+            ...activePromptIds,
+          ].join()}
+          activePromptIds={activePromptIds}
           projectId={projectId}
           tracker={tracker}
           mode={costMode}

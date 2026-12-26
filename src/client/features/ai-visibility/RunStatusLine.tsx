@@ -65,7 +65,7 @@ export function RunStatusLine({
         aria-atomic="true"
         className="text-xs text-muted-foreground empty:sr-only"
       >
-        {run?.web && (run.geminiApi || run.openaiApi) && (
+        {!!run?.web?.expected && (run.geminiApi || run.openaiApi) && (
           <span>
             Web tracking · {run.web.completed} of {run.web.expected}{" "}
             answers{" "}

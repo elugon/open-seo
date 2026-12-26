@@ -1,7 +1,9 @@
 import { groupByProp } from "remeda";
 import { ArrowUpRight } from "lucide-react";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { getAiVisibilityTracker } from "@/serverFunctions/ai-visibility";
+import { Button } from "@/client/components/ui/button";
 import {
   Select,
   SelectContent,
@@ -22,6 +24,7 @@ import {
   AiLoading,
   AiQueryError,
   aiRunResultsQueryOptions,
+  aiVisibilityKey,
 } from "./shared";
 
 export const trackingRoute = "/_app/p/$projectId/ai-visibility/";
@@ -77,6 +80,9 @@ function ExplanationLink({
       data-ph-mask
     >
       <EngineLabel engine={row.engine} />
+      {fromTab && !aiEngineIsDiagnosticApi(row.engine) && (
+        <span className="text-muted-foreground">Legacy web</span>
+      )}
       {status !== "completed" && (
         <span className="text-muted-foreground">
           {status.replaceAll("_", " ")}
@@ -139,58 +145,121 @@ export function ExplanationLinks({
 export function ExplanationsTab({
   projectId,
   runs,
+  nextBeforeRunId,
   currentRun,
 }: {
   projectId: string;
   runs: AiRun[];
+  nextBeforeRunId?: string | null;
   currentRun: AiRun | null;
 }) {
   const { runId: chosen, surface } = useSearch({ from: trackingRoute });
   const navigate = useNavigate({ from: "/p/$projectId/ai-visibility/" });
-  const runId = chosen ?? currentRun?.id;
+  const older = useInfiniteQuery({
+    queryKey: [
+      ...aiVisibilityKey(projectId),
+      "tracker",
+      "older",
+      nextBeforeRunId,
+    ],
+    enabled: false,
+    initialPageParam: nextBeforeRunId ?? null,
+    queryFn: async ({ pageParam }) => {
+      const page = await getAiVisibilityTracker({
+        data: { projectId, beforeRunId: pageParam },
+      });
+      return { runs: page.recentRuns, next: page.nextBeforeRunId };
+    },
+    getNextPageParam: (page) => page.next ?? undefined,
+  });
+  const canLoad = older.data ? older.hasNextPage : !!nextBeforeRunId;
+  const history = [
+    ...runs,
+    ...(older.data?.pages.flatMap((page) => page.runs) ?? []),
+  ];
+  const latest = history.find((run) => run.explanationEngines?.length);
+  const runId = chosen ?? latest?.id ?? currentRun?.id;
   const results = useQuery(aiRunResultsQueryOptions(projectId, runId));
   const explanations = results.data?.filter(hasExplanation);
-  const items = runs.map((run) => ({
+  const hasLegacy = explanations?.some(
+    (row) => !aiEngineIsDiagnosticApi(row.engine),
+  );
+  const items = history.map((run) => ({
     value: run.id,
-    label: `${aiDate(run.createdAt)} · ${run.trigger}`,
+    label: `${aiDate(run.createdAt)} · ${run.trigger}${run.explanationEngines?.length ? " · Explanations" : ""}`,
   }));
   if (runId && !items.some((item) => item.value === runId))
     items.unshift({
       value: runId,
-      label: chosen ? "Linked run" : "Current run",
+      label: explanations?.[0]?.collectedAt
+        ? aiDate(explanations[0].collectedAt)
+        : chosen
+          ? "Linked run"
+          : "Current run",
     });
   return (
-    <section aria-label="API explanations" className="divide-y divide-border">
+    <section
+      aria-label="Explanation history"
+      className="divide-y divide-border"
+    >
       <div className="flex flex-wrap items-center justify-between gap-3 p-4">
-        <p className="max-w-prose text-sm text-muted-foreground">
-          Choose a provider to see how it explained its own answer. Web results
-          are separate.
-        </p>
-        {runId && (
-          <Select
-            items={items}
-            value={runId}
-            onValueChange={(value) => {
-              if (value)
-                void navigate({
-                  search: (prev) => ({ ...prev, runId: value }),
-                  resetScroll: false,
-                });
-            }}
-          >
-            <SelectTrigger aria-label="Explanation run" size="sm">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {items.map((item) => (
-                <SelectItem key={item.value} value={item.value}>
-                  {item.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        )}
+        <div className="max-w-prose space-y-1">
+          <h3 className="text-sm font-semibold">
+            {hasLegacy ? "Explanation history" : "API explanation history"}
+          </h3>
+          <p className="text-sm text-muted-foreground">
+            {hasLegacy
+              ? "Legacy web entries come from earlier web tracking. Each follow-up refers to the original answer in this run."
+              : "These follow-ups refer to the selected run. API answers are collected separately from web tracking."}
+          </p>
+        </div>
+        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
+          {runId && (
+            <Select
+              items={items}
+              value={runId}
+              onValueChange={(value) => {
+                if (value)
+                  void navigate({
+                    search: (prev) => ({ ...prev, runId: value }),
+                    resetScroll: false,
+                  });
+              }}
+            >
+              <SelectTrigger
+                className="max-w-full"
+                aria-label="Explanation run"
+                size="sm"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {items.map((item) => (
+                  <SelectItem key={item.value} value={item.value}>
+                    {item.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
+          {canLoad && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={older.isFetching}
+              onClick={() => void older.fetchNextPage()}
+            >
+              {older.isFetching ? "Loading…" : "Load older runs"}
+            </Button>
+          )}
+        </div>
       </div>
+      {older.isError && (
+        <AiQueryError
+          error={older.error}
+          retry={() => void older.fetchNextPage()}
+        />
+      )}
       {results.isLoading ? (
         <AiLoading />
       ) : results.isError ? (
@@ -224,8 +293,10 @@ export function ExplanationsTab({
         </ul>
       ) : (
         <p className="p-6 text-sm text-muted-foreground">
-          No explanations for this run. Check another run or review Tracking
-          settings.
+          {runId
+            ? "No explanations for this run."
+            : "No explanations have been collected."}{" "}
+          {canLoad && "Load older runs to check earlier conversations."}
         </p>
       )}
     </section>

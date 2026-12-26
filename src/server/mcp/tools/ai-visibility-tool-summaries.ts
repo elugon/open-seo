@@ -1,6 +1,7 @@
 import type { z } from "zod";
 import type { AiVisibilityError } from "@/server/features/ai-visibility/services/aiVisibilityErrors";
 import type {
+  aiTrendOutput,
   aiRunOutput,
   aiTrackerOutput,
 } from "./ai-visibility-output-schemas";
@@ -68,12 +69,14 @@ export function recoveryFor(error: AiVisibilityError, tool: string) {
   if (error.runId)
     return `Read get_ai_visibility_run for run ${error.runId}. Do not start another check to poll it.`;
   if (error.reason === "OPENAI_API_COST_LIMIT_EXCEEDED")
-    return "Call estimate_ai_visibility_cost and review data.openaiApi.estimatedUsd. After approval, save the new openaiApiMaxCostUsd with save_ai_visibility_tracker.";
+    return "Call estimate_ai_visibility_cost with patch {openaiApiEnabled:true} and review data.openaiApi.estimatedUsd. After approval, save the new openaiApiMaxCostUsd with save_ai_visibility_tracker.";
   if (error.reason === "GEMINI_API_COST_LIMIT_EXCEEDED")
-    return "Call estimate_ai_visibility_cost and review data.geminiApi.estimatedUsd. After approval, save the new geminiApiMaxCostUsd with save_ai_visibility_tracker.";
+    return "Gemini API is historical only. Read saved observations with get_ai_visibility_results.";
+  if (error.reason === "CONFLICT" && tool === "run_ai_visibility_check")
+    return "Review get_ai_visibility_tracker and estimate_ai_visibility_cost again. Confirm the new scope and pass the new experimentRevision for an experiment.";
   if (error.reason === "COST_LIMIT_EXCEEDED")
     return tool === "run_ai_visibility_check"
-      ? "Call estimate_ai_visibility_cost for the current price, then retry with its runNowCostUsd as maxCostUsd."
+      ? "Call estimate_ai_visibility_cost with the same promptIds and experiment selection. After fresh approval, retry with its runNowCostUsd as maxCostUsd and the new experimentRevision for an experiment."
       : "Call estimate_ai_visibility_cost for the proposed tracking settings. After the user approves costUsd, save followupsMaxCostUsd with save_ai_visibility_tracker, then retry the schedule change if needed.";
   if (error.reason === "ANSWER_CURSOR_STALE")
     return tool === "get_ai_visibility_results"
@@ -113,4 +116,31 @@ export function resultScopeNotice(branded: string): string {
   if (branded === "branded")
     return "Scope: branded diagnostics only. Neutral discovery prompts are excluded.";
   return "Scope: neutral and branded prompts.";
+}
+
+const trendSummary: Record<
+  z.infer<typeof aiTrendOutput>["comparison"],
+  string
+> = {
+  comparable:
+    "Change is calculated over matching prompts, engines, markets, brand identities and collection methods.",
+  incomplete:
+    "Under 90% of planned answers were collected in a period, so no change is reported. Rates are shown for reference.",
+  scope_changed:
+    "No cell shares the same prompt, engine, market, brand and collection method in both periods.",
+  no_previous:
+    "No finished run in the previous period yet; current rates cover every current cell.",
+  no_data: "No finished baseline or scheduled run in the current period.",
+};
+function trendChange(
+  label: string,
+  metric: z.infer<typeof aiTrendOutput>["mentions"],
+) {
+  if (metric.current === null) return `${label}: no eligible answers.`;
+  if (metric.change === null) return `${label}: ${metric.current}%.`;
+  return `${label}: ${metric.current}% vs ${metric.previous}% (${metric.change > 0 ? "+" : ""}${metric.change} pts, ${metric.matchedCells} matched cells).`;
+}
+
+export function summarizeTrend(d: z.infer<typeof aiTrendOutput>) {
+  return `Last ${d.days} days vs the ${d.days} days before (neutral prompts). ${trendSummary[d.comparison]} ${trendChange("Brand mentions", d.mentions)} ${trendChange("Owned citations", d.citations)} Collected ${d.current.coverage.answered}/${d.current.coverage.expected} answers now and ${d.previous.coverage.answered}/${d.previous.coverage.expected} before.`;
 }

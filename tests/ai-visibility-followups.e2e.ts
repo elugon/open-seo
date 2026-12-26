@@ -5,8 +5,8 @@ import { z } from "zod";
 import {
   geminiApiFixtureStatements,
   verifyGeminiApiPilot,
-  verifyOpenRouterHttpRun,
 } from "./ai-visibility-gemini-api-fixture";
+import { verifyOpenRouterHttpRun } from "./ai-visibility-manual-experiment";
 import { verifyThreeChecksSchedule } from "./ai-visibility-schedule-fixture";
 import { makeTenant, project } from "./ai-visibility-e2e-auth";
 import { callTool, structured } from "./mcp-isolation/mcp";
@@ -225,104 +225,90 @@ test("a legacy export created through MCP can only be downloaded within its work
   expect(csv).not.toContain(`private-receipt-${runId}`);
 });
 
+test.use({
+  page: async ({ page }, use) => {
+    await page.context().addCookies((await owner.api.storageState()).cookies);
+    await use(page);
+  },
+});
+
 test("the tracker displays a finished run's explanations and usage on first load", async ({
-  browser,
-  baseURL,
+  page,
 }) => {
-  const context = await browser.newContext({
-    baseURL,
-    storageState: await owner.api.storageState(),
-  });
-  try {
-    const page = await context.newPage();
-    await page.goto(`/p/${projectId}`);
-    await page.getByRole("link", { name: "Prompt Tracking" }).click();
-    const status = page
-      .locator('[aria-live="polite"][aria-atomic="true"]')
-      .filter({
-        hasText: "AI explanations · 4 of 5 collected · 1 unavailable",
-      });
-    await expect(status).toBeVisible();
-    await page.getByText("Provider usage", { exact: true }).click();
-    await expect(
-      page.getByText("2 of 2 estimated answers confirmed"),
-    ).toBeVisible();
-  } finally {
-    await context.close();
-  }
+  await page.goto(`/p/${projectId}`);
+  await page.getByRole("link", { name: "Prompt Tracking" }).click();
+  const status = page
+    .locator('[aria-live="polite"][aria-atomic="true"]')
+    .filter({
+      hasText: "AI explanations · 4 of 5 collected · 1 unavailable",
+    });
+  await expect(status).toBeVisible();
+  await page.getByText("Provider usage", { exact: true }).click();
+  await expect(
+    page.getByText("2 of 2 estimated answers confirmed"),
+  ).toBeVisible();
 });
 
 test("authenticated prompt page displays the same two turns and citations as MCP", async ({
-  browser,
-  baseURL,
+  page,
 }) => {
-  const context = await browser.newContext({
-    baseURL,
-    storageState: await owner.api.storageState(),
-  });
-  try {
-    const page = await context.newPage();
-    await page.goto(`/p/${projectId}/ai-visibility/prompts/${promptId}`);
-    await expect(page.getByRole("heading", { name: prompt })).toBeVisible();
-    await page.goto(
-      `/p/${projectId}/ai-visibility/prompts/${promptId}?runId=${runId}`,
-    );
-    await expect(page.getByText(/^Original answer from /)).toBeVisible();
-    for (const { id, label, provider, engine } of engines) {
-      const result = await ownerCall("get_ai_visibility_answer", {
-        observationId: id,
-      });
-      expect(result.body).not.toContain(`private-token-${runId}`);
-      expect(result.body).not.toContain(`private-receipt-${runId}`);
-      const { data } = structured(
-        result,
-        z.object({
-          data: z.object({
-            answerMarkdown: z.string(),
-            sources: z.array(z.unknown()),
-            followup: z.object({
-              prompt: z.string(),
-              answerMarkdown: z.string().nullable(),
-              sources: z.array(
-                z.object({ title: z.string(), url: z.string() }),
-              ),
-            }),
+  await page.goto(`/p/${projectId}/ai-visibility/prompts/${promptId}`);
+  await expect(page.getByRole("heading", { name: prompt })).toBeVisible();
+  await page.goto(
+    `/p/${projectId}/ai-visibility/prompts/${promptId}?runId=${runId}`,
+  );
+  await expect(page.getByText(/^Original answer from /)).toBeVisible();
+  for (const { id, label, provider, engine } of engines) {
+    const result = await ownerCall("get_ai_visibility_answer", {
+      observationId: id,
+    });
+    expect(result.body).not.toContain(`private-token-${runId}`);
+    expect(result.body).not.toContain(`private-receipt-${runId}`);
+    const { data } = structured(
+      result,
+      z.object({
+        data: z.object({
+          answerMarkdown: z.string(),
+          sources: z.array(z.unknown()),
+          followup: z.object({
+            prompt: z.string(),
+            answerMarkdown: z.string().nullable(),
+            sources: z.array(z.object({ title: z.string(), url: z.string() })),
           }),
         }),
-        "get_ai_visibility_answer",
+      }),
+      "get_ai_visibility_answer",
+    );
+    expect(data.sources).toEqual([]);
+    expect(data.answerMarkdown).toBe(`Original answer from ${provider}.`);
+    expect(data.followup.prompt).toBe(question);
+    await page.getByRole("combobox", { name: "AI provider" }).click();
+    await page.getByRole("option", { name: label, exact: true }).click();
+    await expect(
+      page.getByText(data.answerMarkdown, { exact: true }),
+    ).toBeVisible();
+    const followup = page.getByRole("region", { name: "AI explanation" });
+    await expect(followup.getByText(/Legacy web follow-up/)).toBeVisible();
+    await followup.getByText("Follow-up question", { exact: true }).click();
+    await expect(
+      followup.getByText(data.followup.prompt, { exact: true }),
+    ).toBeVisible();
+    if (engine === "google_ai_mode") {
+      expect(data.followup.answerMarkdown).toBeNull();
+      await expect(followup.getByRole("status")).toContainText("unavailable");
+    } else {
+      expect(data.followup.answerMarkdown).toBe(
+        `Diagnostic answer from ${provider}.`,
       );
-      expect(data.sources).toEqual([]);
-      expect(data.answerMarkdown).toBe(`Original answer from ${provider}.`);
-      expect(data.followup.prompt).toBe(question);
-      await page.getByRole("combobox", { name: "AI provider" }).click();
-      await page.getByRole("option", { name: label, exact: true }).click();
       await expect(
-        page.getByText(data.answerMarkdown, { exact: true }),
+        followup.getByText(data.followup.answerMarkdown!, { exact: true }),
       ).toBeVisible();
-      const followup = page.getByRole("region", { name: "AI explanation" });
-      await followup.getByText("Follow-up question", { exact: true }).click();
+      expect(data.followup.sources).toHaveLength(1);
+      const [citation] = data.followup.sources;
       await expect(
-        followup.getByText(data.followup.prompt, { exact: true }),
-      ).toBeVisible();
-      if (engine === "google_ai_mode") {
-        expect(data.followup.answerMarkdown).toBeNull();
-        await expect(followup.getByRole("status")).toContainText("unavailable");
-      } else {
-        expect(data.followup.answerMarkdown).toBe(
-          `Diagnostic answer from ${provider}.`,
-        );
-        await expect(
-          followup.getByText(data.followup.answerMarkdown!, { exact: true }),
-        ).toBeVisible();
-        expect(data.followup.sources).toHaveLength(1);
-        const [citation] = data.followup.sources;
-        await expect(
-          followup.getByRole("link", { name: citation.title }),
-        ).toHaveAttribute("href", citation.url);
-      }
+        followup.getByRole("link", { name: citation.title }),
+      ).toHaveAttribute("href", citation.url);
     }
-  } finally {
-    await context.close();
   }
 });
 
@@ -384,17 +370,23 @@ test("both OpenRouter series keep web coverage separate and expose verified expl
   expect(await usage()).toEqual(before);
 });
 
-test("MCP recovers all 25 prompts, 75 web answers and 50 explanations from a manual run", async () => {
+test("MCP and the history tab recover the API archive after 11 web-only runs", async ({
+  page,
+}) => {
   await verifyEvidenceBatch(
     await project(anon, owner.key, "Full evidence"),
     engines.map(({ engine }) => engine),
     question,
     ownerCall,
+    page,
   );
 });
 
-test("authenticates, quotes, activates and runs both API series against HTTP fixtures", async () => {
-  await verifyOpenRouterHttpRun(ownerCall, promptId);
+test("old API permissions require a fresh manual opt-in for OpenAI", async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  await verifyOpenRouterHttpRun(ownerCall, promptId, projectId, page);
 });
 
 test("saves three monthly checks through MCP without starting a baseline", async ({

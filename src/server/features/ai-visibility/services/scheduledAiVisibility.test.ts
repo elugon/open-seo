@@ -131,25 +131,27 @@ it("records a skipped check for credits on the tracker without starting it", asy
 });
 
 it.each([
-  { geminiApiEnabled: true, firstCount: 800, secondCount: 0 },
-  { geminiApiEnabled: false, firstCount: 600, secondCount: 225 },
+  { promptCount: 200, secondCount: 225 },
+  { promptCount: 300, secondCount: 0 },
 ])(
-  "counts Gemini API observations against the tick budget ($geminiApiEnabled)",
-  async ({ geminiApiEnabled, firstCount, secondCount }) => {
+  "only counts web answers against the tick budget ($promptCount prompts)",
+  async ({ promptCount, secondCount }) => {
     const laterDue = "2026-09-01T07:00:00.000Z";
     const trackers = [
-      { id: "project", promptCount: 200, next: due },
+      { id: "project", promptCount, next: due },
       { id: "paused-project", promptCount: 75, next: laterDue },
     ];
-    for (const { id, promptCount, next } of trackers) {
+    for (const { id, promptCount: count, next } of trackers) {
       const rows = configuration(
         {
           engines: ["chatgpt", "gemini", "google_ai_mode"],
           locationCode: 2724,
           languageCode: "es",
-          geminiApiEnabled,
+          geminiApiEnabled: true,
+          openaiApiEnabled: true,
+          openaiApiMaxCostUsd: 12,
           geminiApiMaxCostUsd: 12,
-          prompts: Array.from({ length: promptCount }, (_, index) => ({
+          prompts: Array.from({ length: count }, (_, index) => ({
             text: `¿Qué herramientas existen? Caso ${index + 1}`,
           })),
         },
@@ -167,7 +169,7 @@ it.each([
         return repo.getObservations(runs.map((run) => run.id));
       }),
     );
-    expect(first).toHaveLength(firstCount);
+    expect(first).toHaveLength(promptCount * 3);
     expect(second).toHaveLength(secondCount);
     const next = (await repo.getTracker("paused-project"))?.nextCheckAt;
     if (secondCount === 0) expect(next).toBe(laterDue);

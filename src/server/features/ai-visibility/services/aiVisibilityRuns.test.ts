@@ -5,6 +5,7 @@ import { AiVisibilityRepository as repo } from "../repositories/AiVisibilityRepo
 import { runCheck } from "./aiVisibilityRuns";
 import { saveTracker } from "./aiVisibilitySetup";
 import { getTracker } from "./aiVisibilityState";
+import { seedFollowup } from "./aiVisibilityResultsTestFixture";
 import { configuration, customer } from "./aiVisibilityTestFixtures";
 import { sendCreditsExhaustedEvent } from "@/server/email/onboarding-drip";
 
@@ -204,8 +205,9 @@ describe("AI visibility checks", () => {
 });
 
 it("discovers older manual runs with tied timestamps and rejects foreign history cursors", async () => {
-  const tracker = await repo.getTracker(projectId);
-  if (!tracker) throw new Error("Missing test tracker");
+  const config = await repo.getConfiguration(projectId);
+  if (!config) throw new Error("Missing test tracker");
+  const { tracker, prompts } = config;
   const ids = Array.from({ length: 11 }, (_, i) => `run-${20 - i}`);
   for (const id of ids)
     await repo.createRun(
@@ -219,8 +221,24 @@ it("discovers older manual runs with tied timestamps and rejects foreign history
         languageCode: "es",
         createdAt: "2026-09-05T00:00:00.000Z",
       },
-      [],
+      [
+        {
+          id,
+          runId: id,
+          promptId: prompts[0].id,
+          engine: "chatgpt",
+          branded: false,
+          status: "completed",
+          answerMarkdown: "Stored answer",
+        },
+      ],
     );
+  await seedFollowup(testDb.client, ids[0], "Unverified API follow-up");
+  await testDb.db
+    .update(aiObservations)
+    .set({ methodology: "openrouter", engine: "openai_api" })
+    .where(eq(aiObservations.id, ids[0]));
+  await seedFollowup(testDb.client, ids[10], "Review");
   const first = await getTracker({ projectId });
   const older = await getTracker({
     projectId,
@@ -229,6 +247,10 @@ it("discovers older manual runs with tied timestamps and rejects foreign history
   expect([...first.recentRuns, ...older.recentRuns].map((r) => r.id)).toEqual(
     ids,
   );
+  expect(first.recentRuns.every((run) => !run.explanationEngines?.length)).toBe(
+    true,
+  );
+  expect(older.recentRuns[0].explanationEngines).toEqual(["chatgpt"]);
   expect(older.nextBeforeRunId).toBeNull();
   await expect(
     getTracker({ projectId: "another", beforeRunId: first.nextBeforeRunId }),

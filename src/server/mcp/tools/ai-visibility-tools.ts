@@ -14,6 +14,7 @@ import {
 import { researchAiPromptsSchema } from "@/types/schemas/aiPromptResearch";
 import {
   aiProjectSchema,
+  getAiTrackerSchema,
   saveAiTrackerSchema,
   estimateAiCostSchema,
   setAiScheduleSchema,
@@ -39,6 +40,7 @@ import {
 } from "./ai-visibility-output-schemas";
 
 import {
+  summarizeTrend,
   followupProgress,
   trackerNextStep,
   resultScopeNotice,
@@ -79,7 +81,7 @@ function defineAiTool<
     config: {
       title: options.title,
       description: options.description,
-      inputSchema: options.input.shape,
+      inputSchema: options.input,
       outputSchema: aiToolOutput(options.output),
       annotations: {
         readOnlyHint: options.readOnly,
@@ -198,32 +200,24 @@ export const researchAiVisibilityPromptsTool = defineAiTool({
 export const getAiVisibilityTrackerTool = defineAiTool({
   name: "get_ai_visibility_tracker",
   title: "Get AI visibility tracker",
-  input: aiProjectSchema.extend({
-    beforeRunId: z
-      .string()
-      .uuid()
-      .nullish()
-      .describe(
-        "For older history, pass nextBeforeRunId from this project's previous page.",
-      ),
-  }),
+  input: getAiTrackerSchema,
   output: aiTrackerOutput.extend({
     nextBeforeRunId: z.string().nullable().optional(),
   }),
   readOnly: true,
   description:
-    "Read a project's AI visibility tracking setup: topics, exact prompts, the brand and competitors answers are matched against, engine and country capabilities, follow-up availability and cost cap, and recent runs including manual checks, newest first. Pass nextBeforeRunId as beforeRunId for older runs until null. Returns configured=false when no tracker exists. Uses no credits and never starts a check. To change the setup, use save_ai_visibility_tracker; for a run's findings, use get_ai_visibility_results.",
+    "Read a project's AI visibility tracking setup: topics, exact prompts, the brand and competitors answers are matched against, engine and country capabilities, manual experiment availability and saved cost limits, and recent runs including manual checks, newest first. Pass nextBeforeRunId as beforeRunId for older runs until null. Returns configured=false when no tracker exists. Saved API settings never add experiments to scheduled, baseline or ordinary manual checks. Uses no credits and never starts a check. To change the setup, use save_ai_visibility_tracker; for a run's findings, use get_ai_visibility_results.",
   execute: (s, a) => s.getTracker(a),
   summarize: (d, { beforeRunId }) =>
     (d.configured
       ? `AI tracking is ${d.tracker?.enabled ? "enabled" : "paused"}: ${d.prompts.filter((p) => !p.archived && !p.paused).length} active prompts across ${d.engines.length} engines.`
       : "AI tracking is not configured.") +
-    (d.tracker?.followupsEnabled ? " Brand follow-ups are enabled." : "") +
+    (d.tracker?.followupsEnabled ? " Legacy web follow-ups are retired." : "") +
     (d.tracker?.geminiApiEnabled
-      ? " Gemini API conversations via OpenRouter are enabled."
+      ? " Gemini API is historical only. The previous setting is inactive."
       : "") +
     (d.tracker?.openaiApiEnabled
-      ? " OpenAI API conversations via OpenRouter are enabled."
+      ? " Manual OpenAI API experiments are permitted, subject to availability and approval for each check."
       : "") +
     trackerNextStep(d, beforeRunId),
 });
@@ -241,7 +235,7 @@ export const saveAiVisibilityTrackerTool = defineAiTool({
   readOnly: false,
   openWorld: true,
   description:
-    "Create or update AI visibility tracking in bulk: prompts, their topics, engines, country, language, and optional brand follow-ups with a per-check cost ceiling. Quote the proposal before enabling a separate OpenRouter series: geminiApiEnabled and geminiApiMaxCostUsd for Gemini, or openaiApiEnabled and openaiApiMaxCostUsd for OpenAI. Call get_ai_visibility_tracker first and edit prompts by ID; pause or archive a topic by pausing or archiving each of its prompts. Do not rewrite the customer's prompts without direction. Brand and competitors come from project context: change them with update_project_context. Saving uses no credits. A new tracker starts on a weekly schedule, with its first paid check about a week later; estimate_ai_visibility_cost prices the checks, and set_ai_visibility_schedule pauses them.",
+    "Create or update AI visibility tracking in bulk: prompts, their topics, engines, country, language, and optional permission for manual OpenAI experiments. Estimate patch {openaiApiEnabled:true} across all active prompts first. With permission, save openaiApiEnabled and the approved openaiApiMaxCostUsd. This never schedules an experiment. Gemini API is historical only. Call get_ai_visibility_tracker first and edit prompts by ID; pause or archive a topic by pausing or archiving each of its prompts. Do not rewrite the customer's prompts without direction. Brand and competitors come from project context: change them with update_project_context. Saving uses no credits. A new tracker starts on a weekly schedule, with its first paid check about a week later; estimate_ai_visibility_cost prices the checks, and set_ai_visibility_schedule pauses them.",
   execute: (s, a) => s.saveTracker(a),
   summarize: (d) =>
     `Saved AI tracking: ${d.created} created, ${d.updated} updated, ${d.skipped} skipped.${
@@ -259,10 +253,10 @@ export const estimateAiVisibilityCostTool = defineAiTool({
   output: aiCostOutput,
   readOnly: true,
   description:
-    "Estimate what AI visibility checks cost, without collecting answers: one scheduled check, a one-off check, and a month at the selected cadence. Pass patch to price proposed settings, or promptIds to price only those prompts. When follow-ups are enabled, the quote includes their planned provider units and USD cost. Gemini API and OpenAI API costs are shown separately when enabled on the tracker or in the proposal. costUsd prices each scheduled check; runNowCostUsd prices a one-off check, which collects live answers sooner at a higher price. Uses no credits. To run a one-off check, pass runNowCostUsd to run_ai_visibility_check as maxCostUsd.",
+    "Estimate regular scheduled, monthly and manual tracking without spending credits. Use patch for a proposed setup. A patch enabling OpenAI quotes its separate permission limit, not a run. For an authorized one-off experiment pass experiment=openai_api and explicit active promptIds without patch. Only then does runNowCostUsd include the added OpenAI turns. Never proceed if the experiment is unavailable or needs approval. After approval pass the same selection, any experimentRevision and runNowCostUsd as maxCostUsd to run_ai_visibility_check.",
   execute: (s, a) => s.estimateCost(a),
   summarize: (d) =>
-    `${d.observations} initial answers${d.followupCount ? ` and ${d.followupCount} follow-ups` : ""}: $${d.costUsd.toFixed(4)} (${d.costCredits} credits) per scheduled check, $${d.runNowCostUsd.toFixed(4)} (${d.runNowCostCredits} credits) to run now. Estimate on the ${d.scheduleInterval} schedule: $${d.monthlyCostUsd.toFixed(2)}/month (${d.checksPerMonth} ${d.checksPerMonth === 1 ? "check" : "checks"}).${d.geminiApi?.estimatedUsd != null ? ` Gemini API estimate: $${d.geminiApi.estimatedUsd.toFixed(6)}, including search.` : ""}${d.openaiApi?.estimatedUsd != null ? ` OpenAI API estimate: $${d.openaiApi.estimatedUsd.toFixed(6)}, including search.` : ""}${d.warnings.length ? ` Warnings: ${d.warnings.join("; ")}` : ""}`,
+    `Manual selection of ${d.promptCount} prompts, ${d.observations} initial answers${d.followupCount ? ` and ${d.followupCount} follow-ups` : ""}: $${d.runNowCostUsd.toFixed(6)} (${d.runNowCostCredits} credits) to run now. All active prompts, web only: $${d.costUsd.toFixed(6)} (${d.costCredits} credits) per scheduled check. Estimate on the ${d.scheduleInterval} schedule: $${d.monthlyCostUsd.toFixed(2)}/month (${d.checksPerMonth} ${d.checksPerMonth === 1 ? "check" : "checks"}).${d.geminiApi?.estimatedUsd != null ? ` Gemini API estimate: $${d.geminiApi.estimatedUsd.toFixed(6)}, including search.` : ""}${d.openaiApi?.estimatedUsd != null ? ` OpenAI API estimate: $${d.openaiApi.estimatedUsd.toFixed(6)}, including search.` : ""}${d.warnings.length ? ` Warnings: ${d.warnings.join("; ")}` : ""}`,
 });
 export const setAiVisibilityScheduleTool = defineAiTool({
   name: "set_ai_visibility_schedule",
@@ -275,7 +269,7 @@ export const setAiVisibilityScheduleTool = defineAiTool({
   readOnly: false,
   openWorld: true,
   description:
-    "Set or change the cadence and time of AI visibility tracking, or pause future checks. An enabled schedule spends credits on every check, and checks stop when credits run out. Saving three_times_monthly waits for its first scheduled slot. Other cadences may queue a baseline check when no scheduled history exists and its cost is approved. Pausing lets a running check finish. For what a check costs, use estimate_ai_visibility_cost; for a one-off check now, use run_ai_visibility_check.",
+    "Set or change the cadence and time of AI visibility tracking, or pause future checks. Scheduled and baseline checks never include OpenRouter experiments. An enabled schedule spends credits on every check, and checks stop when credits run out. Saving three_times_monthly waits for its first scheduled slot. Other cadences may queue a baseline check when no scheduled history exists and its cost is approved. Pausing lets a running check finish. For what a check costs, use estimate_ai_visibility_cost; for a one-off check now, use run_ai_visibility_check.",
   execute: (s, a, b) => s.setSchedule(a, b),
   summarize: (d) =>
     `AI tracking ${d.state.tracker?.enabled ? `enabled (${aiScheduleLabel(d.state.tracker.scheduleInterval)}), next check ${d.state.tracker.nextCheckAt}` : "paused"}.${d.run ? ` Run ${d.run.id}: ${d.run.completed}/${d.run.expected} completed.${followupProgress(d.run)} ${runNextAction(d.run)}` : d.state.tracker?.enabled && d.state.tracker.lastSkipReason === "INSUFFICIENT_CREDITS" ? " No baseline check ran because the account is out of credits, and scheduled checks are skipped until credits are added." : d.state.tracker?.enabled && d.state.tracker.lastSkipReason === "COST_LIMIT_EXCEEDED" ? " The live baseline was skipped because it exceeded the approved limit." : ""}`,
@@ -288,7 +282,7 @@ export const runAiVisibilityCheckTool = defineAiTool({
   readOnly: false,
   openWorld: true,
   description:
-    "Start a one-off paid AI visibility check now, leaving the schedule unchanged. It collects live answers, about 15 a minute: a few prompts finish within minutes, and 300 prompts on six engines (1,800 answers) take about 2 hours. maxCostUsd is an admission ceiling: pass runNowCostUsd from estimate_ai_visibility_cost. The check is refused if the new estimate exceeds it. Native search in an OpenRouter API series can cost more than the search allowance; get_ai_visibility_run reports OpenRouter's recorded charge. Only one check runs per project at a time. Returns a run and any planned provider usage immediately: follow it with get_ai_visibility_run, and never call this tool again to poll.",
+    "Start a one-off paid AI visibility check now, leaving the schedule unchanged. By default this runs only regular tracking, even with saved API permissions. To add two OpenAI API turns per prompt, explicitly pass experiment=openai_api, the same active promptIds and the experimentRevision from the approved estimate. This also collects the regular answers. Gemini API history remains readable. maxCostUsd is an admission ceiling: pass runNowCostUsd from estimate_ai_visibility_cost. The check is refused if the new estimate exceeds it. Native search in an OpenRouter API series can cost more than the search allowance; get_ai_visibility_run reports OpenRouter's recorded charge. Only one check runs per project at a time. Returns a run and any planned provider usage immediately: follow it with get_ai_visibility_run, and never call this tool again to poll.",
   execute: (s, a, b) => s.runCheck(a, b),
   summarize: (d) =>
     `Run ${d.id}: ${d.status}, ${d.completed}/${d.expected} completed.${followupProgress(d)} ${runNextAction(d)}`,
@@ -357,29 +351,6 @@ export const getAiVisibilitySourcesTool = defineAiTool({
   summarize: (d) =>
     `${resultScopeNotice(d.appliedFilters.branded)} ${d.appliedFilters.competitorGap ? "Gap-only sources" : "Sources"}: ${d.rows.length}/${d.totalCount} cited ${d.groupBy === "domain" ? "domains" : "pages"}; ${d.coverage.completed}/${d.coverage.expected} valid answers, ${d.coverage.noAnswer} no-answer collections, ${d.coverage.failed} failed.${d.nextCursor ? ` Next cursor ${d.nextCursor}.` : ""}${d.totalCount === 0 && d.coverage.completed > 0 ? " No cited sources matched these filters; this does not mean answer details are missing. Remove restrictive filters to inspect the full sample." : ""}`,
 });
-const trendSummary: Record<
-  z.infer<typeof aiTrendOutput>["comparison"],
-  string
-> = {
-  comparable:
-    "Change is calculated over matching prompts, engines, markets, brand identities and collection methods.",
-  incomplete:
-    "Under 90% of planned answers were collected in a period, so no change is reported. Rates are shown for reference.",
-  scope_changed:
-    "No cell shares the same prompt, engine, market, brand and collection method in both periods.",
-  no_previous:
-    "No finished run in the previous period yet; current rates cover every current cell.",
-  no_data: "No finished baseline or scheduled run in the current period.",
-};
-function trendChange(
-  label: string,
-  metric: z.infer<typeof aiTrendOutput>["mentions"],
-) {
-  if (metric.current === null) return `${label}: no eligible answers.`;
-  if (metric.change === null) return `${label}: ${metric.current}%.`;
-  return `${label}: ${metric.current}% vs ${metric.previous}% (${metric.change > 0 ? "+" : ""}${metric.change} pts, ${metric.matchedCells} matched cells).`;
-}
-
 export const getAiVisibilityTrendTool = defineAiTool({
   name: "get_ai_visibility_trend",
   title: "Get AI visibility trend",
@@ -389,8 +360,7 @@ export const getAiVisibilityTrendTool = defineAiTool({
   description:
     "Check whether AI visibility is improving or declining: compares the latest N days with the N days before, using neutral prompts from finished runs. By default trends cover regular tracking. Select engines to inspect a separate OpenRouter series. Returns each period's brand mention rate and owned-site citation rate with the change in percentage points, plus per-engine rows and one point per run. Read comparison before claiming movement: only comparable reports a change; incomplete (under 90% collection), scope_changed, no_previous, and no_data do not. Rates average comparable cells with the same prompt, engine, market, brand identity, and collection method, and failed or no-answer collections count as coverage, never as lost visibility. Uses no credits. For one run's prompt-level detail, use get_ai_visibility_results.",
   execute: (s, a) => s.getTrend(a),
-  summarize: (d) =>
-    `Last ${d.days} days vs the ${d.days} days before (neutral prompts). ${trendSummary[d.comparison]} ${trendChange("Brand mentions", d.mentions)} ${trendChange("Owned citations", d.citations)} Collected ${d.current.coverage.answered}/${d.current.coverage.expected} answers now and ${d.previous.coverage.answered}/${d.previous.coverage.expected} before.`,
+  summarize: summarizeTrend,
 });
 export const exportAiVisibilityDataTool = defineAiTool({
   name: "export_ai_visibility_data",
