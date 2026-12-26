@@ -80,7 +80,11 @@ async function startAndWait(
   return id;
 }
 
-async function verifyConsent(page: Page, projectId: string) {
+async function verifyConsent(
+  page: Page,
+  projectId: string,
+  monthlyCostUsd: number,
+) {
   await page.goto(`/p/${projectId}/ai-visibility`);
   const runNow = page.getByRole("button", { name: "Run now", exact: true });
   await runNow.click();
@@ -94,6 +98,9 @@ async function verifyConsent(page: Page, projectId: string) {
   await expect(
     dialog.getByRole("button", { name: "Run with experiment" }),
   ).toBeEnabled();
+  const monthly = dialog.getByText(/Schedule paused.*all active prompts/);
+  await expect(monthly).toContainText(`$${monthlyCostUsd} a month`);
+  await expect(monthly).toContainText("if enabled");
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(dialog).toBeHidden();
   await runNow.click();
@@ -148,7 +155,7 @@ export async function verifyOpenRouterHttpRun(
   await startAndWait(ownerCall, { maxCostUsd: web.runNowCostUsd }, 3);
   expect(await routerUsage()).toEqual(before);
 
-  await verifyConsent(page, projectId);
+  await verifyConsent(page, projectId, web.monthlyCostUsd);
   const experiment = { experiment: "openai_api", promptIds: [promptId] };
   const price = await ownerCall(estimate, experiment);
   expect(price.structuredContent).toMatchObject({

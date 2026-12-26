@@ -353,6 +353,7 @@ function ReviewCostField({
   scheduling: boolean;
   experiment: boolean;
 }) {
+  const monthly = `about ${aiMoney(cost.monthlyCostUsd)} a month (${cost.checksPerMonth} ${cost.checksPerMonth === 1 ? "run" : "runs"})`;
   const plannedCostUsd = scheduling ? cost.costUsd : cost.runNowCostUsd;
   return (
     <Field>
@@ -368,7 +369,7 @@ function ReviewCostField({
         {/* No per-answer price: engines cost different amounts. */}
         {cost.observations} {cost.observations === 1 ? "answer" : "answers"}
         {scheduling
-          ? ` · web tracking only · about ${aiMoney(cost.monthlyCostUsd)} a month (${cost.checksPerMonth} ${cost.checksPerMonth === 1 ? "run" : "runs"})`
+          ? ` · web tracking only · ${monthly}`
           : experiment
             ? cost.openaiApi?.ready
               ? " · includes the selected experiment"
@@ -383,8 +384,14 @@ function ReviewCostField({
             {followupCostUsd(tracker.followupsMaxCostUsd)} USD.
           </FieldDescription>
         )}
-      {/* Pausing keeps the next check, so only a tracker never scheduled has none. */}
-      {!scheduling && tracker.nextCheckAt && (
+      {!scheduling && experiment && (
+        <FieldDescription>
+          {tracker.enabled ? "Schedule unchanged." : "Schedule paused."} Web
+          tracking for all active prompts would cost {monthly}
+          {tracker.enabled ? "." : " if enabled."}
+        </FieldDescription>
+      )}
+      {!scheduling && !experiment && tracker.nextCheckAt && (
         <FieldDescription>
           Your scheduled tracking doesn't change.
         </FieldDescription>
