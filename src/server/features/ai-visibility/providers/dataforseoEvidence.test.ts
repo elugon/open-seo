@@ -146,6 +146,26 @@ describe("Google AI Mode prose", () => {
       { items: [{ type: "ai_overview", markdown }] },
       engine,
     );
+  it.each([
+    ["Highlight start", "Highlight end"],
+    ["Beginn der Markierung", "Ende der Markierung"],
+  ])(
+    "removes %s markers in prose and highlighted code spans",
+    (open, close) => {
+      const raw = `[${open}] Fit [${close}]`;
+      expect(read(raw)).toMatchObject({
+        originalMarkdown: raw,
+        answerMarkdown: "Fit",
+        answerText: "Fit",
+      });
+      const link = "[Fit](https://fit.example/)";
+      expect(read("` " + raw + " `" + link)).toMatchObject({
+        answerMarkdown: link,
+        answerText: "Fit",
+        citations: [{ url: "https://fit.example/" }],
+      });
+    },
+  );
   it("keeps a single linked label and gets citations from the original capture", () => {
     const raw =
       "📱 **[Inicio del resaltado] Café Fit[Café Fit](https://fit.example/?utm_source=g) [Fin del resaltado]**. [[1]](https://source.example/)";
@@ -205,6 +225,9 @@ describe("Google AI Mode prose", () => {
     "https://a.com/Fit[Fit](https://b.com) hi@Fit[Fit](https://c.com)",
     "Fit![Fit](https://a.com) [![Fit](https://b.com)](https://c.com)",
     "[Inicio del resaltado](https://a.com) [Fin del resaltado](https://b.com)",
+    "\\[Highlight start] Fit \\[Highlight end]",
+    "` [Highlight start] Fit [Ende der Markierung] `",
+    "[Beginn der Markierung](https://a.com) [Highlight end](https://b.com)",
   ])("leaves ambiguous or protected content alone: %s", (raw) => {
     expect(read(raw)?.answerMarkdown).toBe(raw);
   });
