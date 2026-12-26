@@ -20,7 +20,7 @@ import {
   type RunRow,
 } from "../repositories/AiVisibilityRepository";
 import type { ObservationWithPrompt } from "../repositories/AiVisibilityRepository";
-import { markdownToText } from "../providers/dataforseoEvidence";
+import { answerContent } from "../providers/answerContent";
 import { AiVisibilityError } from "./aiVisibilityErrors";
 import {
   loadWebEvidencePage,
@@ -250,12 +250,13 @@ function answerView(
   const row = aiObservationRows([observation], evidence)[0];
   if (followup) row.followupStatus = followup.status;
   const apiPages = hasApiSourceCapture(observation) ? webItems : undefined;
-  const markdown = observation.answerMarkdown;
-  const answerText = markdown ? markdownToText(markdown) : null;
+  const { answerMarkdown, answerText } = answerContent(
+    observation.answerMarkdown,
+  );
   return {
     observation: row,
     answerText,
-    answerMarkdown: markdown,
+    answerMarkdown,
     ...(apiPages && {
       consultedSources: evidenceItems(apiPages, "search_results"),
     }),
