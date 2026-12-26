@@ -4,7 +4,7 @@ import type {
   AiVisibilityRepository,
   ObservationWithPrompt,
 } from "../repositories/AiVisibilityRepository";
-import { publicAiAnswerError } from "./aiVisibilityErrors";
+import { AiVisibilityError, publicAiAnswerError } from "./aiVisibilityErrors";
 
 export type AiObservationEvidence = Awaited<
   ReturnType<typeof AiVisibilityRepository.getEvidence>
@@ -16,6 +16,14 @@ export function aiObservationRows(
 ): AiObservationRow[] {
   const sources = groupByProp(evidence.sources, "observationId");
   const matches = groupByProp(evidence.matches, "observationId");
+  // A repair may have committed between loading the original and its evidence.
+  for (const o of observations) {
+    if (matches[o.id]?.some((m) => m.processingVersion !== o.processingVersion))
+      throw new AiVisibilityError(
+        "ANSWER_CURSOR_STALE",
+        "The answer changed. Restart the read without a cursor.",
+      );
+  }
   return observations.map((o) => ({
     id: o.id,
     runId: o.runId,

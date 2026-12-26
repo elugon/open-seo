@@ -1,4 +1,12 @@
-import { and, asc, eq, gt, inArray, isNull } from "drizzle-orm";
+import {
+  and,
+  asc,
+  eq,
+  getTableColumns,
+  gt,
+  inArray,
+  isNull,
+} from "drizzle-orm";
 import { chunk } from "remeda";
 import { db } from "@/db";
 import { runBatch } from "@/db/runBatch";
@@ -16,7 +24,9 @@ import type { ObservationRow } from "./aiVisibilityConfigurationRepository";
 
 export async function getEvidence(observationIds: string[]) {
   const sources: (typeof aiSources.$inferSelect)[] = [];
-  const matches: (typeof aiMatches.$inferSelect)[] = [];
+  const matches: (typeof aiMatches.$inferSelect & {
+    processingVersion: number | null;
+  })[] = [];
   // Keep every IN list under D1's bind limit; result sets remain bounded by run size.
   for (let offset = 0; offset < observationIds.length; offset += 80) {
     const ids = observationIds.slice(offset, offset + 80);
@@ -26,7 +36,17 @@ export async function getEvidence(observationIds: string[]) {
         .from(aiSources)
         .where(inArray(aiSources.observationId, ids))
         .orderBy(asc(aiSources.position)),
-      db.select().from(aiMatches).where(inArray(aiMatches.observationId, ids)),
+      db
+        .select({
+          ...getTableColumns(aiMatches),
+          processingVersion: aiObservations.processingVersion,
+        })
+        .from(aiMatches)
+        .innerJoin(
+          aiObservations,
+          eq(aiMatches.observationId, aiObservations.id),
+        )
+        .where(inArray(aiMatches.observationId, ids)),
     ]);
     sources.push(...s);
     matches.push(...m);

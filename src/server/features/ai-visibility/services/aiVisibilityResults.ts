@@ -20,7 +20,7 @@ import {
   type RunRow,
 } from "../repositories/AiVisibilityRepository";
 import type { ObservationWithPrompt } from "../repositories/AiVisibilityRepository";
-import { markdownToText } from "../providers/dataforseoEvidence";
+import { answerContent } from "../providers/answerContent";
 import { AiVisibilityError } from "./aiVisibilityErrors";
 import {
   loadWebEvidencePage,
@@ -44,24 +44,43 @@ import {
   ownedAiDomain,
 } from "./aiVisibilityMatching";
 
-function resultPage(
-  result: Awaited<ReturnType<typeof loadAiResultSet>>["result"],
+// A repair can move an answer (and every one of its sources) in or out
+// of the gap filter. Ordinary unfiltered lists retain their numeric offsets.
+async function resultPage<T extends { id: string } | { key: string }>(
+  rows: T[],
   input: AiResultsInput,
-): AiResults {
-  const offset = Number(input.cursor ?? 0);
+) {
+  const [offset, expected] = input.cursor?.split(".") ?? [];
+  const start = Number(offset ?? 0);
+  const end = start + input.limit;
+  const revision = input.competitorGap
+    ? await sha256Hex(
+        JSON.stringify([
+          input.projectId,
+          input.runId,
+          rows.map((row) => ("id" in row ? row.id : row.key)),
+        ]),
+      )
+    : undefined;
+  if (expected !== undefined && expected !== revision)
+    throw new AiVisibilityError(
+      "ANSWER_CURSOR_STALE",
+      "Restart the filtered list with no cursor.",
+    );
   return {
-    ...result,
-    rows: result.rows.slice(offset, offset + input.limit),
+    rows: rows.slice(start, end),
     nextCursor:
-      offset + input.limit < result.totalCount
-        ? String(offset + input.limit)
+      end < rows.length
+        ? revision
+          ? end + "." + revision
+          : String(end)
         : null,
   };
 }
 
 export async function loadAiResults(input: AiResultsInput): Promise<AiResults> {
   const { result } = await loadAiResultSet(input);
-  const page = resultPage(result, input);
+  const page = { ...result, ...(await resultPage(result.rows, input)) };
   return { ...page, ...(await addConversationProgress(page.run, page.rows)) };
 }
 
@@ -154,6 +173,7 @@ export async function loadAiEvidenceBatch(
       withCosts.run?.status,
       withCosts.run?.followups,
       result.rows.map((row) => [row.id, row.status, row.collectedAt]),
+      set.observations.map((o) => o.processingVersion),
     ]),
   );
   if (input.cursor && (expected !== revision || start >= result.totalCount))
@@ -250,12 +270,16 @@ function answerView(
   const row = aiObservationRows([observation], evidence)[0];
   if (followup) row.followupStatus = followup.status;
   const apiPages = hasApiSourceCapture(observation) ? webItems : undefined;
-  const markdown = observation.answerMarkdown;
-  const answerText = markdown ? markdownToText(markdown) : null;
+  const { answerMarkdown, answerText } = answerContent(
+    observation.answerMarkdown,
+    observation.engine === "google_ai_mode" && observation.methodology === null
+      ? observation.processingVersion
+      : null,
+  );
   return {
     observation: row,
     answerText,
-    answerMarkdown: markdown,
+    answerMarkdown,
     ...(apiPages && {
       consultedSources: evidenceItems(apiPages, "search_results"),
     }),
@@ -369,13 +393,10 @@ export async function loadAiSources(input: AiSourcesInput): Promise<AiSources> {
     })),
     (a, b) => b.answerCount - a.answerCount || a.key.localeCompare(b.key),
   );
-  const offset = Number(input.cursor ?? 0);
   return {
     runId: first.runId,
-    rows: rows.slice(offset, offset + input.limit),
+    ...(await resultPage(rows, input)),
     totalCount: rows.length,
-    nextCursor:
-      offset + input.limit < rows.length ? String(offset + input.limit) : null,
     coverage: first.coverage,
     appliedFilters: { ...first.appliedFilters, ownership: input.ownership },
     groupBy: input.groupBy,
