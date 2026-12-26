@@ -1,13 +1,13 @@
 ---
 title: "AI Visibility Audit Agent Skill"
-description: "Find out why AI answers recommend competitors instead of you, and the few changes most likely to get your brand mentioned or cited."
+description: "Compare saved answers, citations and search evidence to find changes worth testing."
 ---
 
 <RunSkillCallout command="/ai-visibility-audit" />
 
-Ask your assistant why ChatGPT, Gemini or Google AI recommend your competitors. It reads your AI visibility results, follows the pages those answers cite, checks your own site, and recommends one to three changes.
+Ask your assistant where your brand appears in saved answers, which pages are cited and what to investigate next. The audit starts in chat. It reads stored results without spending tracking credits, editing your project or publishing a report. If there are no results yet, it explains what you could track.
 
-If you already track prompts, the audit uses your latest results and buys no new tracked answers. It may ask ChatGPT one or two of the prompts directly to see which searches it runs before answering, which uses a small amount of credit. If you don't, the assistant proposes a small set of prompts, shows the cost, and runs one check after you approve it.
+Ask for a particular check, a period or all saved explanations to review the matching history, including manual checks. Otherwise the assistant starts with the latest completed baseline or scheduled check and uses a completed manual check if needed. It can inspect public pages with its own web tools. When it cannot open a page, it tells you what remains unverified.
 
 ## When to use it
 
@@ -20,14 +20,18 @@ For example: “Why does ChatGPT recommend our competitors for project managemen
 
 ## What you get back
 
-A short report with:
+The assistant summarizes the evidence in chat. You can ask for a separate report where supported. Expect the following findings.
 
 - where you stand: how often you are mentioned or cited, by topic and engine
-- one to three recommendations, each tied to the prompts, cited pages and searches behind it, such as a review article to get onto, an owned page to improve, a missing comparison page, or a crawler rule blocking AI search
+- up to three changes worth testing, with supporting evidence, uncertainty and a way to check each result, or the next verification if no change is justified
 - the sources AI cites most in your market, and whether they list you
 - what else was checked and why it did not make the cut
 
 ## How to read the results
+
+A page can appear in retrieved results without being cited. An answer can cite your website while recommending somebody else. The assistant checks the wording before calling a mention a recommendation. Missing search data remains unknown.
+
+An explanation from a separate model API describes that API's own earlier response. It cannot establish why ChatGPT on the web chose a particular product. The audit keeps both records separate and flags contradictions.
 
 Findings describe the prompts, engines and run you tracked. They do not measure every AI conversation, traffic or a fixed ranking.
 
