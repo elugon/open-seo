@@ -111,15 +111,13 @@ export function requireLegacyWebCost(
 async function admitRun(
   config: ConfigurationRows,
   trigger: RunRow["trigger"],
-  promptIds: string[] | undefined,
+  scope: ReturnType<typeof aiScope>,
   manualCapUsd: number | undefined,
 ) {
   const { tracker } = config;
   const quote =
-    tracker.followupsEnabled ||
-    tracker.geminiApiEnabled ||
-    tracker.openaiApiEnabled
-      ? await quoteAiCheck(config, promptIds)
+    tracker.followupsEnabled || scope.engines.some(aiEngineIsDiagnosticApi)
+      ? await quoteAiCheck(config, scope)
       : null;
   const skipReasons = new Map<DiagnosticApiEngine, string>();
   if (quote && trigger !== "manual") {
@@ -197,7 +195,7 @@ export async function startRun(
   const { quote, skipReasons } = await admitRun(
     config,
     trigger,
-    promptIds,
+    scope,
     manualCapUsd,
   );
   // Hosted checks need credits for every answer before they start, like rank

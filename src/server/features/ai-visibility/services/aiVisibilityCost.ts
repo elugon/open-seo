@@ -101,19 +101,18 @@ async function quoteGeminiApi(
 
 export async function quoteAiCheck(
   config: ConfigurationRows,
-  promptIds?: string[],
+  scope = aiScope(config),
 ) {
-  const scope = aiScope(config, promptIds);
   const legacyEngines = scope.engines.filter(
     (engine) => !aiEngineIsDiagnosticApi(engine),
   );
   const { tracker } = config;
   const [hosted, geminiApi, openaiApi, dataforseoReady] = await Promise.all([
     isHostedServerAuthMode(),
-    tracker.geminiApiEnabled
+    scope.engines.includes("gemini_api")
       ? quoteGeminiApi(tracker, scope.prompts.length, "gemini_api")
       : null,
-    tracker.openaiApiEnabled
+    scope.engines.includes("openai_api")
       ? quoteGeminiApi(tracker, scope.prompts.length, "openai_api")
       : null,
     legacyEngines.length ? hasDataforseoAccess() : true,
@@ -252,7 +251,7 @@ export async function estimateCost(
       "TRACKER_REQUIRED",
       "Set your project's website and pass proposed prompts, or save tracking before estimating.",
     );
-  const quote = await quoteAiCheck(config, input.promptIds);
+  const quote = await quoteAiCheck(config, aiScope(config, input.promptIds));
   const {
     scope,
     hosted,
