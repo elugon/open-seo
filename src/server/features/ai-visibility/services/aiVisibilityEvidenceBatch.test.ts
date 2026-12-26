@@ -1,3 +1,4 @@
+import { exportAiData } from "./aiVisibilityExport";
 import { beforeEach, it, expect, vi } from "vitest";
 import {
   normalizeAiAnswer,
@@ -16,12 +17,97 @@ const { testDb } = await vi.hoisted(async () => {
   const { createAiVisibilityTestDb } = await import("../aiVisibilityTestDb");
   return { testDb: await createAiVisibilityTestDb() };
 });
-vi.mock("cloudflare:workers", () => ({ env: { DATABASE_PROVIDER: "d1" } }));
+const r2Put = vi.hoisted(() => vi.fn<(key: string, body: string) => void>());
+vi.mock("cloudflare:workers", () => ({
+  env: { DATABASE_PROVIDER: "d1", R2: { put: r2Put } },
+}));
 vi.mock("@/db", () => ({ db: testDb.db }));
 vi.mock("@/db/runBatch", () => ({ runBatch: testDb.runBatch }));
 const query = { projectId, branded: "all" as const, limit: 25 };
 
 beforeEach(() => testDb.seedProject());
+
+it("presents Google Markdown without moving evidence or changing the CSV", async () => {
+  const markdown = "😀 Café ** (Pro):** OpenSEO";
+  const runId = await seedRun("manual", [{}]);
+  const observationId = runId + ":prompt-0";
+  await testDb.client.execute(
+    "UPDATE ai_observations SET engine='google_ai_mode'",
+  );
+  await saveAiAnswer(
+    observationId,
+    normalizeAiAnswer(markdown, [{ url: "https://openseo.so/" }], null, 1),
+    [own],
+  );
+  const answer = await loadAiAnswer({ projectId, observationId });
+  expect(answer).toMatchObject({
+    answerMarkdown: "😀 Café (Pro): OpenSEO",
+    answerText: "😀 Café  (Pro): OpenSEO",
+    observation: {
+      brands: [{ firstMention: 16, mentioned: true, cited: true }],
+    },
+    mentions: [{ domain: "openseo.so", spans: [{ start: 16, end: 23 }] }],
+    sources: [{ url: "https://openseo.so/" }],
+  });
+  const input = {
+    ...query,
+    runId,
+    includeHistory: false,
+    competitorGap: false,
+  };
+  await exportAiData({ ...input, format: "json" }, "https://app.openseo.so");
+  expect(JSON.parse(r2Put.mock.calls[0][1])).toMatchObject({
+    answers: [answer],
+  });
+  await exportAiData({ ...input, format: "csv" }, "https://app.openseo.so");
+  expect(r2Put.mock.calls[1][1]).toContain('"😀 Café  (Pro): OpenSEO"');
+  const stored = await testDb.client.execute(
+    "SELECT answer_markdown FROM ai_observations",
+  );
+  expect(stored.rows[0].answer_markdown).toBe(markdown);
+});
+
+it("scopes Google presentation to known web captures and restarts stale batches", async () => {
+  const markdown = "Daily**:**";
+  const runId = await seedRun(
+    "manual",
+    Array.from({ length: 5 }, () => ({ markdown })),
+  );
+  await testDb.client.execute(`
+    UPDATE ai_observations SET engine='google_ai_mode',
+      processing_version=CASE prompt_id WHEN 'prompt-1' THEN 1 WHEN 'prompt-2' THEN 2 END,
+      methodology=CASE WHEN prompt_id='prompt-3' THEN 'brightdata' END
+    WHERE prompt_id != 'prompt-4'
+  `);
+  const input = {
+    ...query,
+    runId,
+    includeHistory: false,
+    competitorGap: false,
+    limit: 2,
+  };
+  const first = await loadAiEvidenceBatch(input, 30000);
+  const second = await loadAiEvidenceBatch(
+    { ...input, cursor: first.nextCursor },
+    30000,
+  );
+  const last = await loadAiEvidenceBatch(
+    { ...input, cursor: second.nextCursor },
+    30000,
+  );
+  expect(
+    [...first.answers, ...second.answers, ...last.answers].map(
+      (a) => a.answerMarkdown,
+    ),
+  ).toEqual(["Daily:", "Daily:", markdown, markdown, markdown]);
+  expect(last.nextCursor).toBeNull();
+  await testDb.client.execute(
+    "UPDATE ai_observations SET methodology='brightdata' WHERE prompt_id='prompt-0'",
+  );
+  await expect(
+    loadAiEvidenceBatch({ ...input, cursor: first.nextCursor }, 30000),
+  ).rejects.toMatchObject({ reason: "ANSWER_CURSOR_STALE" });
+});
 
 it("pages complete conversations by bytes without skipping oversized answers", async () => {
   const runId = await seedRun("manual", [
