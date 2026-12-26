@@ -74,13 +74,10 @@ if (
 
 async function operate(db: RepairSql, target: string) {
   if (checksum === undefined) {
-    const through = z.iso
-      .datetime()
-      .parse(args.through ?? new Date().toISOString());
     const report = await simulateGoogleMode(db, {
       target,
       project,
-      through,
+      through: args.through ?? new Date().toISOString(),
       run: z.uuid().optional().parse(args.run),
       market: args["all-markets"]
         ? undefined

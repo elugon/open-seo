@@ -180,6 +180,16 @@ describe("Google AI Mode prose", () => {
       answerMarkdown: link,
     });
   });
+  it("keeps only the linked copy of a highlighted code span", () => {
+    const link = "[Fit](https://fit.example/)";
+    const raw = "` [Inicio del resaltado] Fit [Fin del resaltado] `" + link;
+    expect(read(raw)).toMatchObject({
+      originalMarkdown: raw,
+      answerMarkdown: link,
+      answerText: "Fit",
+      citations: [{ url: "https://fit.example/" }],
+    });
+  });
   it("recognizes the exact highlighted span in lists and keeps literal code", () => {
     const literal =
       "\n\n```md\nFit[Fit](https://example.org) [Fin del resaltado]\n```\n\n`Fit[Fit](https://example.org)`";

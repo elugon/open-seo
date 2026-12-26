@@ -51,12 +51,14 @@ export function googleModeMarkdown(
       const end = node.position?.end.offset;
       if (start == null || end == null) continue;
       const raw = markdown.slice(start, end);
-      if (node.type === "inlineCode") {
-        const prose = envelope.exec(raw)?.[1];
-        if (prose && !/[<>[\]]/.test(prose)) replace(start, end, prose);
-      } else if (node.type === "text") {
+      if (node.type === "text" || node.type === "inlineCode") {
+        let value: string;
+        if (node.type === "inlineCode") {
+          const prose = envelope.exec(raw)?.[1];
+          if (!prose || /[<>[\]]/.test(prose)) continue;
+          value = prose;
+        } else value = raw.replace(markers, "");
         const next = parent.children[index + 1];
-        let value = raw.replace(markers, "");
         if (
           next?.type === "link" &&
           next.position?.start.offset === end &&

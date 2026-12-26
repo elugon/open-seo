@@ -190,6 +190,27 @@ it("omits a missing linked source even when none of the tracked brands owns it",
   ]);
 });
 
+it("uses the same inclusive UTC cutoff for inventory and execution with or without milliseconds", async () => {
+  await seed();
+  const through = "2026-09-05T12:00:00Z";
+  const cutoff = "2026-09-05T12:00:00.000Z";
+  const inventory = (date: string) =>
+    simulateGoogleMode(db, { ...scope, through: date });
+  const exact = await inventory(through);
+  expect(exact.through).toBe(cutoff);
+  expect(exact.entries).toHaveLength(1);
+  expect(exact).toEqual(await inventory(cutoff));
+
+  await client.execute(
+    "UPDATE ai_runs SET created_at='2026-09-05T12:00:00.500Z'",
+  );
+  expect((await inventory(through)).total).toBe(0);
+  expect((await inventory(cutoff)).total).toBe(0);
+  const later = await dry();
+  expect(later.entries).toHaveLength(1);
+  await expect(apply({ ...later, through })).rejects.toThrow("out-of-scope");
+});
+
 it("scopes the pilot by market, project, date and run before paging", async () => {
   const { runId } = await seed();
   const market = { locationCode: 2840, languageCode: "en" };

@@ -34,11 +34,15 @@ const market = z.object({
   locationCode: z.number().int().positive(),
   languageCode: z.string().min(1),
 });
+// Both databases compare created_at as ISO text with millisecond precision.
+const cutoff = z.iso
+  .datetime()
+  .transform((value) => new Date(value).toISOString());
 const manifest = z.object({
   market: market.optional(),
   target: z.string(),
   project: z.string(),
-  through: z.iso.datetime(),
+  through: cutoff,
   run: z.string().optional(),
   entries: z.array(entry),
 });
@@ -60,6 +64,7 @@ export async function simulateGoogleMode(
     market?: z.infer<typeof market>;
   },
 ) {
+  const through = cutoff.parse(scope.through);
   const repository = googleModeRepairRepository(db);
   const entries: Entry[] = [];
   const omitted: { id: string; reason: string }[] = [];
@@ -75,7 +80,7 @@ export async function simulateGoogleMode(
   while (true) {
     const rows = await repository.page(
       scope.project,
-      scope.through,
+      through,
       after,
       scope.run,
       scope.market,
@@ -119,7 +124,7 @@ export async function simulateGoogleMode(
     counts.candidate !== entries.length
   )
     throw new Error("Unbalanced inventory");
-  return { ...scope, total, counts, omitted, entries };
+  return { ...scope, through, total, counts, omitted, entries };
 }
 
 /** Bounded, resumable in either direction. A replay verifies already finished rows. */
