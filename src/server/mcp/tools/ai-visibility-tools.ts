@@ -315,7 +315,7 @@ export const getAiVisibilityResultsTool = defineAiTool({
   execute: (s, a, _billing, _url, meta) => {
     if (a.includeAnswers)
       return s.getEvidenceBatch(a, samAnswerPageBudget(meta));
-    if (a.cursor?.includes("."))
+    if (!a.competitorGap && a.cursor?.includes("."))
       throw new AiVisibilityError(
         "ANSWER_CURSOR_STALE",
         "Use includeAnswers with this cursor.",

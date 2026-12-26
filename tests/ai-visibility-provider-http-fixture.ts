@@ -155,7 +155,9 @@ createServer(async (req, res) => {
     const taskRequest = dataforseoRequest.safeParse(parsed);
     if (!taskRequest.success) return json({}, 400);
     const [task] = taskRequest.data;
-    const markdown = `Web answer for ${task.keyword}.`;
+    const markdown = path.endsWith("/google/ai_mode/live/advanced")
+      ? "Freeletics[Freeletics](https://www.freeletics.com/) [Inicio del resaltado] ofrece planes de entrenamiento [Fin del resaltado]"
+      : `Web answer for ${task.keyword}.`;
     return json({
       status_code: 20000,
       tasks: [

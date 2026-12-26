@@ -1,7 +1,18 @@
-export function answerContent(markdown: string | null) {
+import { googleModeMarkdown } from "./googleModeMarkdown";
+
+export const GOOGLE_MODE_VERSION = 1;
+
+export function answerContent(
+  markdown: string | null,
+  version: number | null = null,
+) {
+  const effective =
+    markdown && version === GOOGLE_MODE_VERSION
+      ? googleModeMarkdown(markdown, citationPill)
+      : { markdown, prose: markdown };
   return {
-    answerMarkdown: markdown,
-    answerText: markdown ? markdownToText(markdown) : null,
+    answerMarkdown: effective.markdown,
+    answerText: effective.prose ? markdownToText(effective.prose) : null,
   };
 }
 

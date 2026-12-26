@@ -133,6 +133,7 @@ const observationColumns = {
   status: aiObservations.status,
   collectedAt: aiObservations.collectedAt,
   answerMarkdown: aiObservations.answerMarkdown,
+  processingVersion: aiObservations.processingVersion,
   searchResultsStatus: aiObservations.searchResultsStatus,
   fanOutQueriesStatus: aiObservations.fanOutQueriesStatus,
   error: aiObservations.error,
