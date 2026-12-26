@@ -308,6 +308,33 @@ export const AiVisibilityRepository = {
   getObservations,
   getObservation,
   listAnsweredPromptIds,
+  listCompletedFollowups: (runIds: string[]) =>
+    runIds.length
+      ? db
+          .select({
+            runId: aiObservations.runId,
+            engine: aiObservations.engine,
+            methodology: aiObservations.methodology,
+            modelVerification: aiFollowups.modelVerification,
+          })
+          .from(aiObservations)
+          .innerJoin(
+            aiFollowups,
+            eq(aiFollowups.observationId, aiObservations.id),
+          )
+          .where(
+            and(
+              inArray(aiObservations.runId, runIds),
+              eq(aiFollowups.status, "completed"),
+            ),
+          )
+          .groupBy(
+            aiObservations.runId,
+            aiObservations.engine,
+            aiObservations.methodology,
+            aiFollowups.modelVerification,
+          )
+      : Promise.resolve([]),
   getObservationStatuses: (runIds: string[]) =>
     runIds.length
       ? db

@@ -27,6 +27,15 @@ export const aiEngineSchema = z.enum([
   "openai_api",
 ]);
 export const aiProjectSchema = z.object({ projectId: z.string().uuid() });
+export const getAiTrackerSchema = aiProjectSchema.extend({
+  beforeRunId: z
+    .string()
+    .uuid()
+    .nullish()
+    .describe(
+      "For older history, pass nextBeforeRunId from this project's previous page.",
+    ),
+});
 const topicSchema = z.string().trim().min(1).max(100);
 export const aiScheduleIntervalSchema = z
   .enum(AI_SCHEDULE_INTERVALS)
@@ -40,7 +49,7 @@ export const aiTrackerPatchSchema = z.object({
     .boolean()
     .optional()
     .describe(
-      "Collect separate two-turn Gemini API observations through OpenRouter. Web engines keep their existing tracking.",
+      "Gemini API is historical only. Omit to keep existing permissions or pass false to revoke.",
     ),
   geminiApiMaxCostUsd: z
     .number()
@@ -48,13 +57,13 @@ export const aiTrackerPatchSchema = z.object({
     .max(100)
     .optional()
     .describe(
-      "Approved maximum Gemini API cost per execution in USD, separate from the regular tracking cost.",
+      "Historical Gemini API spending cap. New approvals are not supported.",
     ),
   openaiApiEnabled: z
     .boolean()
     .optional()
     .describe(
-      "Collect separate two-turn OpenAI API observations through OpenRouter.",
+      "Allow explicit manual OpenAI API experiments through OpenRouter. This never schedules API calls.",
     ),
   openaiApiMaxCostUsd: z
     .number()
@@ -116,7 +125,17 @@ export const aiTrackerPatchSchema = z.object({
 export const saveAiTrackerSchema = aiProjectSchema.extend(
   aiTrackerPatchSchema.shape,
 );
-export const estimateAiCostSchema = aiProjectSchema.extend({
+const checkSelection = {
+  experiment: z
+    .literal("openai_api")
+    .optional()
+    .describe(
+      "Add a separate two-turn OpenAI API conversation to this manual web check only. Requires saved approval and explicit active promptIds. Omit for web only.",
+    ),
+  promptIds: z.array(z.string().uuid()).min(1).max(AI_PROMPT_LIMIT).optional(),
+};
+export const estimateAiCostSchema = z.strictObject({
+  ...aiProjectSchema.shape,
   scheduleInterval: aiScheduleIntervalSchema
     .optional()
     .describe(
@@ -125,9 +144,10 @@ export const estimateAiCostSchema = aiProjectSchema.extend({
   patch: aiTrackerPatchSchema
     .optional()
     .describe("Optional proposed changes to estimate before saving."),
-  promptIds: z.array(z.string().uuid()).min(1).max(AI_PROMPT_LIMIT).optional(),
+  ...checkSelection,
 });
-export const setAiScheduleSchema = aiProjectSchema.extend({
+export const setAiScheduleSchema = z.strictObject({
+  ...aiProjectSchema.shape,
   enabled: z.boolean(),
   scheduleInterval: aiScheduleIntervalSchema
     .optional()
@@ -140,7 +160,15 @@ export const setAiScheduleSchema = aiProjectSchema.extend({
       "Run time when enabling. Omit to keep the current next check when the cadence is unchanged, or to pick a time between 04:00 and 10:00 UTC.",
     ),
 });
-export const runAiCheckSchema = aiProjectSchema.extend({
+export const runAiCheckSchema = z.strictObject({
+  experimentRevision: z
+    .string()
+    .length(64)
+    .optional()
+    .describe(
+      "For an OpenAI experiment, copy experimentRevision from the approved estimate. Omit for ordinary checks.",
+    ),
+  ...aiProjectSchema.shape,
   maxCostUsd: z
     .number()
     .positive()
@@ -148,7 +176,7 @@ export const runAiCheckSchema = aiProjectSchema.extend({
     .describe(
       "Spending ceiling for this one check: runNowCostUsd from estimate_ai_visibility_cost. The check is refused if its current cost is higher.",
     ),
-  promptIds: z.array(z.string().uuid()).min(1).max(AI_PROMPT_LIMIT).optional(),
+  ...checkSelection,
 });
 export const getAiRunSchema = aiProjectSchema.extend({
   runId: z.string().uuid(),

@@ -87,23 +87,22 @@ export const trackingSurfaceSchema = aiEngineSchema
 export type AiTrackingSurface = z.infer<typeof trackingSurfaceSchema>;
 
 export function aiTrackingSurfaces(
-  tracker: AiTrackerState["tracker"],
   run: AiRun | null,
-  history: AiRun[] = [],
+  available: DiagnosticApiEngine[] = [],
 ) {
   const surfaces: { value: AiTrackingSurface; icon: null; label: string }[] = [
     { value: "web", icon: null, label: "Web tracking" },
   ];
   if (
-    tracker?.geminiApiEnabled ||
     run?.geminiApi ||
-    history.some((item) => item.geminiApi)
+    run?.explanationEngines?.includes("gemini_api") ||
+    available.includes("gemini_api")
   )
     surfaces.push({ value: "gemini_api", icon: null, label: "Gemini API" });
   if (
-    tracker?.openaiApiEnabled ||
     run?.openaiApi ||
-    history.some((item) => item.openaiApi)
+    run?.explanationEngines?.includes("openai_api") ||
+    available.includes("openai_api")
   )
     surfaces.push({ value: "openai_api", icon: null, label: "OpenAI API" });
   return surfaces;
@@ -326,11 +325,13 @@ export function ApiRunProgress({
   engine: DiagnosticApiEngine;
   progress: NonNullable<AiRun["geminiApi"]>;
 }) {
+  if (!progress.expected) return null;
   return (
     <span>
       {AI_ENGINE_LABELS[engine]} · {progress.completed} of {progress.expected}{" "}
-      answers · {progress.verifiedExplanations} verified{" "}
-      {progress.verifiedExplanations === 1 ? "explanation" : "explanations"}
+      answers · {progress.verifiedExplanations}{" "}
+      {progress.verifiedExplanations === 1 ? "explanation" : "explanations"}{" "}
+      with verified model and provider
       {progress.pending > 0 && ` · ${progress.pending} pending`}
       {progress.failed > 0 && ` · ${progress.failed} unavailable or failed`}
     </span>

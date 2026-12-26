@@ -3,6 +3,7 @@ import { hasApiSourceCapture } from "./aiVisibilitySourceCapture";
 import { aiEngineIsDiagnosticApi } from "@/shared/ai-visibility";
 import type {
   AiEngine,
+  DiagnosticApiEngine,
   AiTrend,
   AiTrendComparison,
   AiTrendCoverage,
@@ -176,9 +177,14 @@ export async function loadAiTrend(input: AiTrendInput): Promise<AiTrend> {
     previous: emptyPeriod(),
   };
   const methodologies = new Set<TrendRow["methodology"]>();
+  const availableApiEngines = new Set<DiagnosticApiEngine>();
   const runRows = runs.map((run) => {
     const period = run.createdAt > split ? periods.current : periods.previous;
     const all = rowsByRun[run.id] ?? [];
+    for (const row of all) {
+      if (!row.branded && aiEngineIsDiagnosticApi(row.engine))
+        availableApiEngines.add(row.engine);
+    }
     // Prompts that name the brand would always mention it.
     const rows = all.filter(
       (row) =>
@@ -230,6 +236,7 @@ export async function loadAiTrend(input: AiTrendInput): Promise<AiTrend> {
   );
   return {
     days: input.days,
+    availableApiEngines: [...availableApiEngines],
     comparison: status,
     methodologies: [...methodologies],
     current: {

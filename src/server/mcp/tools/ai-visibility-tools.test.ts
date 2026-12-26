@@ -98,35 +98,6 @@ describe("AI visibility assistant tools", () => {
     }
     register.mockRestore();
   });
-  it.each(["get_ai_visibility_results", "get_ai_visibility_sources"])(
-    "lets SAM express one run-wide %s call with null filters",
-    async (name) => {
-      const sam = buildSamMcpTools(context.auth, {
-        id: projectId,
-        domain: "example.com",
-      });
-      const schema = sam[name]?.inputSchema;
-      if (!(schema instanceof z.ZodObject))
-        throw new Error("Missing SAM object schema");
-      const filters = {
-        runId: null,
-        topic: null,
-        engines: null,
-        promptId: null,
-        cursor: null,
-      };
-      expect(schema.parse(filters)).toMatchObject(filters);
-      expect(schema.shape).not.toHaveProperty("projectId");
-      const jsonSchema = z.toJSONSchema(schema, { io: "input" });
-      expect(JSON.stringify(jsonSchema.properties?.engines)).toContain(
-        '"type":"null"',
-      );
-      expect(JSON.stringify(jsonSchema.properties?.topic)).toContain(
-        "Omit or null for all topics",
-      );
-      expect(sam[name]?.description).toContain("one run-wide call");
-    },
-  );
   it("returns a typed empty setup and useful link without collecting", async () => {
     const result = await definitions.getAiVisibilityTrackerTool.handler(
       { projectId },
@@ -236,14 +207,22 @@ describe("AI visibility assistant tools", () => {
     expect(textContent(result)).toContain("OpenAI API: 1/1");
     expect(textContent(result)).toContain("Confirmed subtotal: $0.00571875");
   });
-  it("forwards the paid check's scope, approved cost and authorized billing", async () => {
-    const args = { projectId, maxCostUsd: 0.01, promptIds: [runId] };
-    await definitions.runAiVisibilityCheckTool.handler(args, context);
-    expect(mocks.service.runCheck).toHaveBeenCalledWith(
-      args,
-      expect.objectContaining({ organizationId: "org_123", projectId }),
-    );
-  });
+  it.each([{}, { experiment: "openai_api" as const }])(
+    "forwards the paid check's scope, approved cost and authorized billing %j",
+    async (selection) => {
+      const args = {
+        projectId,
+        maxCostUsd: 0.01,
+        promptIds: [runId],
+        ...selection,
+      };
+      await definitions.runAiVisibilityCheckTool.handler(args, context);
+      expect(mocks.service.runCheck).toHaveBeenCalledWith(
+        args,
+        expect.objectContaining({ organizationId: "org_123", projectId }),
+      );
+    },
+  );
   it("gives the correct recovery tool for manual and scheduled cost ceilings", async () => {
     const overBudget = new AiVisibilityError(
       "COST_LIMIT_EXCEEDED",
@@ -327,9 +306,7 @@ describe("AI visibility assistant tools", () => {
       truncated: false,
     };
     mocks.service.getSources.mockResolvedValue(sourceData);
-    const schema = z.object(
-      definitions.getAiVisibilitySourcesTool.config.inputSchema,
-    );
+    const schema = definitions.getAiVisibilitySourcesTool.config.inputSchema;
     const result = await definitions.getAiVisibilitySourcesTool.handler(
       schema.parse({
         projectId,
@@ -366,9 +343,7 @@ describe("AI visibility assistant tools", () => {
       appliedFilters: { competitorGap: true, branded: "branded" },
       truncated: false,
     });
-    const schema = z.object(
-      definitions.getAiVisibilityResultsTool.config.inputSchema,
-    );
+    const schema = definitions.getAiVisibilityResultsTool.config.inputSchema;
     const result = await definitions.getAiVisibilityResultsTool.handler(
       schema.parse({
         projectId,

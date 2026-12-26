@@ -18,6 +18,7 @@ import {
   aiTopics,
   trackerEngines,
 } from "./aiVisibilityConfiguration";
+import { publicFollowupStatus } from "./aiVisibilityConversationReads";
 import { aiRunView } from "./aiVisibilityResultSet";
 import { reconcileAiRun } from "./aiVisibilityRuns";
 import { hasDataforseoAccess } from "@/server/lib/provider-access";
@@ -44,7 +45,7 @@ const AI_ENGINE_NOTES: Record<
 export async function getTracker(input: {
   projectId: string;
   beforeRunId?: string | null;
-}): Promise<AiTrackerState & { nextBeforeRunId?: string | null }> {
+}): Promise<AiTrackerState> {
   const before = input.beforeRunId
     ? await repo.getRun(input.projectId, input.beforeRunId)
     : undefined;
@@ -67,8 +68,10 @@ export async function getTracker(input: {
   const runs = await Promise.all(
     recent.slice(0, pageSize).map((run) => reconcileAiRun(run)),
   );
-  const [observations, answered] = await Promise.all([
-    repo.getObservationStatuses(runs.map((r) => r.id)),
+  const runIds = runs.map((r) => r.id);
+  const [observations, followups, answered] = await Promise.all([
+    repo.getObservationStatuses(runIds),
+    repo.listCompletedFollowups(runIds),
     config
       ? repo.listAnsweredPromptIds(config.tracker.id)
       : Promise.resolve<string[]>([]),
@@ -159,12 +162,28 @@ export async function getTracker(input: {
     engines: trackerEngines(tracker),
     capabilities,
     nextBeforeRunId: recent.length > pageSize ? runs[pageSize - 1].id : null,
-    recentRuns: runs.map((r) =>
-      aiRunView(
-        r,
-        observations.filter((o) => o.runId === r.id),
-      ),
-    ),
+    recentRuns: runs.map((run) => {
+      const rows = observations.filter((o) => o.runId === run.id);
+      const engines = new Set<AiEngine>();
+      for (const {
+        runId,
+        engine,
+        methodology,
+        modelVerification,
+      } of followups) {
+        if (
+          runId === run.id &&
+          methodology &&
+          publicFollowupStatus(
+            "completed",
+            methodology === "openrouter",
+            modelVerification,
+          ) === "completed"
+        )
+          engines.add(engine);
+      }
+      return { ...aiRunView(run, rows), explanationEngines: [...engines] };
+    }),
     providerConfigured,
   };
 }

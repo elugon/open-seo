@@ -45,9 +45,11 @@ export function WebEvidenceList({
         {kind === "search_results" ? "Retrieved pages" : "Search queries"}
       </summary>
       <div className="space-y-2 py-2 text-muted-foreground">
-        {kind === "search_results" && (
+        {status === "provided" && (
           <p className="text-xs">
-            Retrieved pages can include results ChatGPT did not cite.
+            {kind === "search_results"
+              ? "A retrieved page may never have been read or cited."
+              : "These derived queries may only cover part of the search."}
           </p>
         )}
         {status === "not_collected" && (
@@ -61,7 +63,8 @@ export function WebEvidenceList({
               <AiQueryError
                 error={query.error}
                 retry={() => {
-                  void query.refetch();
+                  if (query.isFetchNextPageError) void query.fetchNextPage();
+                  else void query.refetch();
                 }}
               />
             )}

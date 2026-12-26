@@ -3,11 +3,7 @@ import { AiVisibilityRepository as repo } from "../repositories/AiVisibilityRepo
 import { sameCollectionConfiguration } from "../repositories/aiVisibilityConfigurationRepository";
 import type { SaveAiTrackerInput } from "@/types/schemas/ai-visibility";
 import { projectPatch } from "./aiVisibilityMutation";
-import {
-  geminiApiApprovalRequired,
-  quoteAiCheck,
-  requireGeminiApiQuote,
-} from "./aiVisibilityCost";
+import { openAiApprovalRequired, approveOpenAiLimit } from "./aiVisibilityCost";
 import { getTracker } from "./aiVisibilityState";
 
 /** Creates or edits tracking. A new tracker starts weekly, first check a week out. */
@@ -25,22 +21,20 @@ export async function saveTracker(input: SaveAiTrackerInput) {
       patch,
       current,
     );
-    const approvalEngines = (["gemini_api", "openai_api"] as const).filter(
-      (engine) => geminiApiApprovalRequired(current, rows, engine),
-    );
-    if (approvalEngines.length) {
-      const quote = await quoteAiCheck(rows);
+    if (openAiApprovalRequired(current, rows)) {
+      await approveOpenAiLimit(rows);
       const latest = await repo.getConfiguration(projectId);
       if (!sameCollectionConfiguration(current, latest)) {
+        if (
+          current?.tracker.openaiApiEnabled &&
+          !latest?.tracker.openaiApiEnabled
+        )
+          throw new AiVisibilityError(
+            "CONFLICT",
+            "The OpenAI API permission was revoked during pricing. Review the tracker before approving it again.",
+          );
         current = latest;
         continue;
-      }
-      for (const engine of approvalEngines) {
-        const cap =
-          engine === "gemini_api"
-            ? rows.tracker.geminiApiMaxCostMicros
-            : rows.tracker.openaiApiMaxCostMicros;
-        requireGeminiApiQuote(quote, cap, engine);
       }
     }
     await repo.saveConfiguration(rows, current);

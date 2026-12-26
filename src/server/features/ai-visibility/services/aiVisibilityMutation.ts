@@ -33,7 +33,7 @@ export async function projectPatch(
       "BRAND_REQUIRED",
       "Set your project's website before configuring or running AI tracking.",
     );
-  return projectAiConfiguration({
+  const proposal = projectAiConfiguration({
     previous,
     projectId,
     projectMarket: {
@@ -43,4 +43,16 @@ export async function projectPatch(
     patch,
     now: new Date().toISOString(),
   });
+  const { tracker } = proposal.rows;
+  if (
+    tracker.geminiApiEnabled &&
+    (!previous?.tracker.geminiApiEnabled ||
+      tracker.geminiApiMaxCostMicros !==
+        previous.tracker.geminiApiMaxCostMicros)
+  )
+    throw new AiVisibilityError(
+      "PROVIDER_NOT_CONFIGURED",
+      "Gemini API is historical only. Keep the existing permission unchanged or revoke it.",
+    );
+  return proposal;
 }

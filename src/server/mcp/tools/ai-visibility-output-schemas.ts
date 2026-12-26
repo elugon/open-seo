@@ -45,6 +45,12 @@ export const aiRunOutput = z.looseObject({
   createdAt: text,
   completedAt: nullableText,
   pollAfterSeconds: count,
+  explanationEngines: z
+    .array(engine)
+    .optional()
+    .describe(
+      "Engines with completed explanations in this tracker history entry.",
+    ),
   followups: coverage
     .extend({ unavailable: count, unconfirmed: count })
     .optional(),
@@ -87,9 +93,15 @@ export const aiTrackerOutput = z.looseObject({
       enabled: flag,
       followupsEnabled: flag.optional(),
       followupsMaxCostUsd: money.nullable().optional(),
-      geminiApiEnabled: flag.optional(),
+      geminiApiEnabled: flag
+        .optional()
+        .describe("Legacy saved flag. New Gemini API collections are retired."),
       geminiApiMaxCostUsd: money.nullable().optional(),
-      openaiApiEnabled: flag.optional(),
+      openaiApiEnabled: flag
+        .optional()
+        .describe(
+          "Permission for explicit manual experiments only. Check availability and estimate the selected prompts before running.",
+        ),
       openaiApiMaxCostUsd: money.nullable().optional(),
       locationCode: count,
       languageCode: text,
@@ -151,6 +163,11 @@ const apiEstimate = z
   })
   .optional();
 export const aiCostOutput = z.looseObject({
+  experimentRevision: text
+    .optional()
+    .describe(
+      "Identifies the market, engines and selected prompts of a ready manual experiment.",
+    ),
   promptCount: count,
   engineCount: count,
   observations: count,

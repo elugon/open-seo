@@ -170,6 +170,15 @@ export function PromptHistoryPage({
       )}
       {checking && state?.tracker && (
         <TrackingCostReview
+          key={[
+            projectId,
+            promptId,
+            engine,
+            runId,
+            view,
+            state.tracker.openaiApiEnabled,
+            ...state.engines,
+          ].join()}
           projectId={projectId}
           tracker={state.tracker}
           mode="check"

@@ -76,12 +76,14 @@ export function recoveryFor(error: AiVisibilityError, tool: string) {
   if (error.runId)
     return `Read get_ai_visibility_run for run ${error.runId}. Do not start another check to poll it.`;
   if (error.reason === "OPENAI_API_COST_LIMIT_EXCEEDED")
-    return "Call estimate_ai_visibility_cost and review data.openaiApi.estimatedUsd. After approval, save the new openaiApiMaxCostUsd with save_ai_visibility_tracker.";
+    return "Call estimate_ai_visibility_cost with patch {openaiApiEnabled:true} and review data.openaiApi.estimatedUsd. After approval, save the new openaiApiMaxCostUsd with save_ai_visibility_tracker.";
   if (error.reason === "GEMINI_API_COST_LIMIT_EXCEEDED")
-    return "Call estimate_ai_visibility_cost and review data.geminiApi.estimatedUsd. After approval, save the new geminiApiMaxCostUsd with save_ai_visibility_tracker.";
+    return "Gemini API is historical only. Read saved observations with get_ai_visibility_results.";
+  if (error.reason === "CONFLICT" && tool === "run_ai_visibility_check")
+    return "Review get_ai_visibility_tracker and estimate_ai_visibility_cost again. Confirm the new scope and pass the new experimentRevision for an experiment.";
   if (error.reason === "COST_LIMIT_EXCEEDED")
     return tool === "run_ai_visibility_check"
-      ? "Call estimate_ai_visibility_cost for the current price, then retry with its runNowCostUsd as maxCostUsd."
+      ? "Call estimate_ai_visibility_cost with the same promptIds and experiment selection. After fresh approval, retry with its runNowCostUsd as maxCostUsd and the new experimentRevision for an experiment."
       : "Call estimate_ai_visibility_cost for the proposed tracking settings. After the user approves costUsd, save followupsMaxCostUsd with save_ai_visibility_tracker, then retry the schedule change if needed.";
   if (error.reason === "ANSWER_CURSOR_STALE")
     return tool === "get_ai_visibility_results"

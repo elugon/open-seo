@@ -1,20 +1,11 @@
-import {
-  aiCostForAnswers,
-  quoteAiCheck,
-  requireGeminiApiQuote,
-} from "./aiVisibilityCost";
+import { quoteAiCheck, requireOpenAiQuote } from "./aiVisibilityCost";
 import {
   followupQuestion,
   followupVersion,
 } from "./aiVisibilityFollowupConfig";
 import { expireAiConversations } from "./aiVisibilityConversations";
 import { getRunConversationCosts } from "./aiVisibilityConversationReads";
-import {
-  aiEngineIsDiagnosticApi,
-  AI_ENGINE_LABELS,
-  usdMicros,
-  type DiagnosticApiEngine,
-} from "@/shared/ai-visibility";
+import { aiEngineIsDiagnosticApi, usdMicros } from "@/shared/ai-visibility";
 import type { aiFollowups, aiObservations } from "@/db/schema";
 import { env } from "cloudflare:workers";
 import {
@@ -23,8 +14,8 @@ import {
   type RunRow,
 } from "../repositories/AiVisibilityRepository";
 import { AI_ANSWER_FAILURES, AiVisibilityError } from "./aiVisibilityErrors";
-import { aiScope } from "./aiVisibilityConfiguration";
-import { isHostedServerAuthMode } from "@/server/lib/runtime-env";
+import { sameCollectionConfiguration } from "../repositories/aiVisibilityConfigurationRepository";
+import { aiExperimentRevision, aiScope } from "./aiVisibilityConfiguration";
 import {
   getOrCreateOrganizationCustomer,
   getUsageCreditsRemaining,
@@ -37,7 +28,6 @@ import type { RunAiCheckInput } from "@/types/schemas/ai-visibility";
 import { requireConfiguration } from "./aiVisibilityMutation";
 import { aiPromptIsBranded } from "./aiVisibilityMatching";
 import { aiRunView } from "./aiVisibilityResultSet";
-import { hasDataforseoAccess } from "@/server/lib/provider-access";
 import {
   isWorkflowActive,
   readWorkflowStatus,
@@ -107,75 +97,11 @@ export function requireLegacyWebCost(
     );
 }
 
-/** Admits legacy collection and the independently capped Gemini addition. */
-async function admitRun(
-  config: ConfigurationRows,
-  trigger: RunRow["trigger"],
-  promptIds: string[] | undefined,
-  manualCapUsd: number | undefined,
-) {
-  const { tracker } = config;
-  const quote =
-    tracker.followupsEnabled ||
-    tracker.geminiApiEnabled ||
-    tracker.openaiApiEnabled
-      ? await quoteAiCheck(config, promptIds)
-      : null;
-  const skipReasons = new Map<DiagnosticApiEngine, string>();
-  if (quote && trigger !== "manual") {
-    try {
-      requireLegacyWebCost(
-        tracker,
-        quote.legacy[trigger === "scheduled" ? "scheduled" : "manual"].costUsd,
-      );
-    } catch (error) {
-      if (error instanceof AiVisibilityError)
-        await repo.updateTracker(tracker.id, { lastSkipReason: error.reason });
-      throw error;
-    }
-  }
-  if (quote) {
-    for (const [engine, api, cap] of [
-      ["gemini_api", quote.geminiApi, tracker.geminiApiMaxCostMicros],
-      ["openai_api", quote.openaiApi, tracker.openaiApiMaxCostMicros],
-    ] as const) {
-      if (!api) continue;
-      try {
-        requireGeminiApiQuote(quote, cap, engine);
-      } catch (error) {
-        if (trigger === "manual" || !(error instanceof AiVisibilityError))
-          throw error;
-        skipReasons.set(engine, error.message);
-      }
-    }
-    if (
-      trigger === "manual" &&
-      manualCapUsd !== undefined &&
-      usdMicros(quote.manual.costUsd) > usdMicros(manualCapUsd)
-    )
-      throw new AiVisibilityError(
-        "COST_LIMIT_EXCEEDED",
-        "Review the updated total estimate for web tracking and API conversations before collecting.",
-      );
-  }
-  if (
-    (!quote ||
-      quote.providerBreakdown.some((row) => row.provider === "dataforseo")) &&
-    !(await hasDataforseoAccess())
-  )
-    throw new AiVisibilityError(
-      "PROVIDER_NOT_CONFIGURED",
-      "An operator must configure DATAFORSEO_API_KEY before collection. Your saved tracker remains available.",
-    );
-  return { quote, skipReasons };
-}
-
 export async function startRun(
   config: ConfigurationRows,
   trigger: RunRow["trigger"],
   billing: BillingCustomerContext,
-  promptIds?: string[],
-  manualCapUsd?: number,
+  selection?: RunAiCheckInput,
 ): Promise<AiRun> {
   const { tracker } = config;
   const project = await repo.getProject(config.tracker.projectId);
@@ -188,28 +114,54 @@ export async function startRun(
       "PROJECT_NOT_FOUND",
       "The selected project is not available for collection.",
     );
-  const scope = aiScope(config, promptIds);
+  if ((trigger === "manual") !== !!selection)
+    throw new AiVisibilityError(
+      "INVALID_PROMPT_SELECTION",
+      "Only a manual check can specify a selection and must include a spending limit.",
+    );
+  const scope = aiScope(config, selection?.promptIds, selection?.experiment);
   if (!scope.prompts.length || !scope.engines.length)
     throw new AiVisibilityError(
       "NO_ACTIVE_PROMPTS",
       "Add or unpause prompts before starting a check.",
     );
-  const { quote, skipReasons } = await admitRun(
-    config,
-    trigger,
-    promptIds,
-    manualCapUsd,
-  );
+  const revision = selection?.experiment
+    ? await aiExperimentRevision(config, scope, project)
+    : undefined;
+  if (selection?.experimentRevision !== revision)
+    throw new AiVisibilityError(
+      "CONFLICT",
+      "The manual experiment estimate is missing or its scope changed. Estimate again and confirm the current selection.",
+    );
+  const quote = await quoteAiCheck(config, scope);
+  const api = quote.openaiApi
+    ? requireOpenAiQuote(quote.openaiApi, tracker.openaiApiMaxCostMicros)
+    : null;
+  const cost = trigger === "scheduled" ? quote.scheduled : quote.manual;
+  if (selection) {
+    if (usdMicros(cost.costUsd) > usdMicros(selection.maxCostUsd))
+      throw new AiVisibilityError(
+        "COST_LIMIT_EXCEEDED",
+        "This check exceeds the approved maximum. Review the current estimate before collecting.",
+      );
+  } else {
+    try {
+      requireLegacyWebCost(tracker, cost.costUsd);
+    } catch (error) {
+      if (error instanceof AiVisibilityError)
+        await repo.updateTracker(tracker.id, { lastSkipReason: error.reason });
+      throw error;
+    }
+  }
+  if (!quote.dataforseoReady)
+    throw new AiVisibilityError(
+      "PROVIDER_NOT_CONFIGURED",
+      "An operator must configure DATAFORSEO_API_KEY before collection. Your saved tracker remains available.",
+    );
   // Hosted checks need credits for every answer before they start, like rank
   // checks. The tracker says why no check ran, whichever path started it.
-  if (await isHostedServerAuthMode()) {
-    const required = aiCostForAnswers(
-      scope.prompts.flatMap(() =>
-        scope.engines.filter((engine) => !aiEngineIsDiagnosticApi(engine)),
-      ),
-      true,
-      trigger === "scheduled" ? "queued" : "live",
-    ).costCredits;
+  if (quote.hosted) {
+    const required = cost.costCredits;
     // getOrCreate: an org's first check can come before its Autumn customer.
     const { id } = await getOrCreateOrganizationCustomer(billing);
     const credits = await getUsageCreditsRemaining(id);
@@ -232,6 +184,17 @@ export async function startRun(
   const own = { name: ownBrandName(project), domain: project.domain };
   // Two attempts: once normally, once after failing a stale blocker.
   for (let attempt = 0; attempt < 2; attempt++) {
+    if (
+      api &&
+      !sameCollectionConfiguration(
+        config,
+        await repo.getConfiguration(project.id),
+      )
+    )
+      throw new AiVisibilityError(
+        "CONFLICT",
+        "Tracking changed while pricing the experiment. Review the current selection and estimate again.",
+      );
     const id = crypto.randomUUID();
     const followups: (typeof aiFollowups.$inferInsert)[] = [];
     const observations: (typeof aiObservations.$inferInsert)[] = [];
@@ -239,38 +202,24 @@ export async function startRun(
       for (const engine of scope.engines) {
         const observationId = crypto.randomUUID();
         const branded = aiPromptIsBranded(prompt.text, own);
-        if (aiEngineIsDiagnosticApi(engine)) {
-          const quoteForEngine =
-            engine === "gemini_api" ? quote?.geminiApi : quote?.openaiApi;
-          const unavailable =
-            skipReasons.get(engine) ??
-            (quoteForEngine?.ready
-              ? null
-              : `${AI_ENGINE_LABELS[engine]} was unavailable.`);
-          const pricing = JSON.stringify(quoteForEngine?.pricing);
-          observations.push({
-            id: observationId,
-            runId: id,
-            promptId: prompt.id,
-            engine,
-            branded,
-            methodology: "openrouter",
-            ...(unavailable ? { status: "failed", error: unavailable } : {}),
-          });
+        if (
+          aiEngineIsDiagnosticApi(engine) &&
+          (engine !== "openai_api" || !api)
+        )
+          throw new AiVisibilityError(
+            "PROVIDER_NOT_CONFIGURED",
+            "An approved OpenAI API estimate is required for this experiment.",
+          );
+        if (engine === "openai_api" && api) {
           followups.push({
             observationId,
             prompt: followupQuestion(tracker.languageCode, own),
             version: followupVersion,
             brandName: own.name,
             brandDomain: own.domain,
-            priceMicros: quoteForEngine?.pairMicros ?? 0,
-            ...(unavailable
-              ? { status: "unavailable", error: unavailable }
-              : engine === "gemini_api"
-                ? { geminiApiPricingJson: pricing }
-                : { openaiApiPricingJson: pricing }),
+            priceMicros: api.pairMicros,
+            openaiApiPricingJson: JSON.stringify(api.pricing),
           });
-          continue;
         }
         observations.push({
           id: observationId,
@@ -278,6 +227,7 @@ export async function startRun(
           promptId: prompt.id,
           engine,
           branded,
+          methodology: aiEngineIsDiagnosticApi(engine) ? "openrouter" : null,
         });
       }
     }
@@ -344,27 +294,7 @@ export async function runCheck(
   billing: BillingCustomerContext,
 ): Promise<AiRun> {
   const config = await requireConfiguration(input.projectId);
-  if (config.tracker.openaiApiEnabled || config.tracker.geminiApiEnabled)
-    return startRun(
-      config,
-      "manual",
-      billing,
-      input.promptIds,
-      input.maxCostUsd,
-    );
-  const scope = aiScope(config, input.promptIds);
-  // Price the check now and refuse it above what the user approved.
-  const { costUsd } = aiCostForAnswers(
-    scope.prompts.flatMap(() => scope.engines),
-    await isHostedServerAuthMode(),
-    "live",
-  );
-  if (Math.round(costUsd * 1e6) > Math.round(input.maxCostUsd * 1e6))
-    throw new AiVisibilityError(
-      "COST_LIMIT_EXCEEDED",
-      `This check now costs $${costUsd.toFixed(4)}, more than the approved maximum. Review the new estimate before running it.`,
-    );
-  return startRun(config, "manual", billing, input.promptIds);
+  return startRun(config, "manual", billing, input);
 }
 
 export async function getRun(input: {

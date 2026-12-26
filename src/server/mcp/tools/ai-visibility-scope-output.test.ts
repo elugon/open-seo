@@ -1,5 +1,4 @@
 import { expect, it, vi } from "vitest";
-import { z } from "zod";
 import * as definitions from "./ai-visibility-tools";
 import { makeToolContext, textContent } from "./tool-test-support";
 const mocks = vi.hoisted(() => ({
@@ -111,7 +110,7 @@ it.each(["neutral", "branded", "all"] as const)(
     expect(
       textContent(
         await results.handler(
-          z.object(results.config.inputSchema).parse({ projectId, branded }),
+          results.config.inputSchema.parse({ projectId, branded }),
           context,
         ),
       ).startsWith(expected),
@@ -119,7 +118,7 @@ it.each(["neutral", "branded", "all"] as const)(
     expect(
       textContent(
         await sources.handler(
-          z.object(sources.config.inputSchema).parse({ projectId, branded }),
+          sources.config.inputSchema.parse({ projectId, branded }),
           context,
         ),
       ).startsWith(expected),

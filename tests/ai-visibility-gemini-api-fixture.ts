@@ -4,8 +4,7 @@ import {
   type Browser,
   type BrowserContextOptions,
 } from "@playwright/test";
-import { z } from "zod";
-import { structured, type McpCallResult } from "./mcp-isolation/mcp";
+import type { McpCallResult } from "./mcp-isolation/mcp";
 
 const apiCases = [
   {
@@ -173,7 +172,7 @@ export async function verifyGeminiApiPilot({
       await page.goto(`/p/${projectId}/ai-visibility`);
       await expect(
         page.getByText(
-          `${geminiApi.label} · OpenRouter · 1 of 1 answers · 1 verified explanation`,
+          `${geminiApi.label} · OpenRouter · 1 of 1 answers · 1 explanation with verified model and provider`,
         ),
       ).toBeVisible();
       await page.getByText("Provider usage", { exact: true }).click();
@@ -201,6 +200,11 @@ export async function verifyGeminiApiPilot({
           name: `Original ${geminiApi.label} evidence`,
         }),
       ).toHaveAttribute("href", geminiApi.source);
+      await expect(
+        page.getByText(
+          /This historical API capture did not distinguish citations/,
+        ),
+      ).toBeVisible();
       const explanation = page.getByRole("region", { name: "AI explanation" });
       await expect(
         explanation.getByText("Same model and provider verified"),
@@ -221,8 +225,11 @@ export async function verifyGeminiApiPilot({
     await page.setViewportSize({ width: 390, height: 844 });
     const tab = page.getByRole("tab", { name: "Explanations" });
     await tab.click();
-    const list = page.getByRole("region", { name: "API explanations" });
+    const list = page.getByRole("region", { name: "Explanation history" });
     await expect(list.getByText(prompt, { exact: true })).toHaveCount(1);
+    await expect(
+      list.getByText("Legacy web", { exact: true }).first(),
+    ).toBeVisible();
     const openaiLink = list.getByRole("link", {
       name: /AI explanation.*OpenAI API/,
     });
@@ -259,150 +266,4 @@ export async function verifyGeminiApiPilot({
   } finally {
     await context.close();
   }
-}
-
-export async function verifyOpenRouterHttpRun(
-  ownerCall: (
-    name: string,
-    args: Record<string, unknown>,
-  ) => Promise<McpCallResult>,
-  promptId: string,
-) {
-  const timestamp = Date.now().toString(16).padStart(12, "0");
-  const quotes = [
-    {
-      engine: "gemini_api",
-      estimate: 0.129552,
-      search: 0.042,
-      limits: { replayBytes: 16_384, outputTokens: 4_096 },
-    },
-    {
-      engine: "openai_api",
-      estimate: 0.185648,
-      search: 0.03,
-      limits: { replayBytes: 65_536, outputTokens: 2_048 },
-    },
-  ];
-  await Promise.all(
-    quotes.map(async ({ engine, estimate, search, limits }) => {
-      const requestId = `${timestamp.slice(0, 8)}-${timestamp.slice(8)}-7${randomUUID().slice(15)}`;
-      const tool = "openrouter_api_diagnostic";
-      const args = { engine, requestId };
-      const quote = await ownerCall(tool, { ...args, quotePromptId: promptId });
-      expect(quote.structuredContent).toMatchObject({
-        requestId,
-        status: "quoted",
-        estimatedCostUsd: estimate,
-        projectSearchAllowanceUsd: search,
-        projectContinuationLimits: limits,
-      });
-      const status = await ownerCall(tool, args);
-      expect(status.structuredContent).toMatchObject({
-        requestId,
-        status: "missing",
-      });
-    }),
-  );
-
-  const patch = { geminiApiEnabled: true, openaiApiEnabled: true };
-  const price = await ownerCall("estimate_ai_visibility_cost", { patch });
-  const apiQuote = z.object({
-    ready: z.literal(true),
-    estimatedUsd: z.number().positive(),
-  });
-  const { data: quote } = structured(
-    price,
-    z.object({
-      data: z.object({
-        observations: z.literal(5),
-        followupCount: z.literal(2),
-        geminiApi: apiQuote,
-        openaiApi: apiQuote,
-        runNowCostUsd: z.number().positive(),
-      }),
-    }),
-    "estimate_ai_visibility_cost",
-  );
-  expect(quote.geminiApi.estimatedUsd).toBe(0.081936);
-  expect(quote.openaiApi.estimatedUsd).toBe(0.083248);
-  const saved = await ownerCall("save_ai_visibility_tracker", {
-    ...patch,
-    geminiApiMaxCostUsd: quote.geminiApi.estimatedUsd,
-    openaiApiMaxCostUsd: quote.openaiApi.estimatedUsd,
-  });
-  expect(saved.structuredContent).toMatchObject({
-    data: { state: { tracker: { ...patch, enabled: false } } },
-  });
-  const start = await ownerCall("run_ai_visibility_check", {
-    maxCostUsd: quote.runNowCostUsd,
-  });
-  const {
-    data: { id },
-  } = structured(
-    start,
-    z.object({
-      data: z.object({ id: z.uuid(), expected: z.literal(5) }),
-    }),
-    "run_ai_visibility_check",
-  );
-  await expect
-    .poll(
-      async () => {
-        const r = await ownerCall("get_ai_visibility_run", { runId: id });
-        return r.structuredContent;
-      },
-      { timeout: 65_000 },
-    )
-    .toMatchObject({
-      data: {
-        status: "completed",
-        completed: 5,
-        geminiApi: { verifiedExplanations: 1 },
-        openaiApi: { verifiedExplanations: 1 },
-      },
-    });
-  const web = await ownerCall("get_ai_visibility_results", { runId: id });
-  expect(web.structuredContent).toMatchObject({
-    data: { coverage: { expected: 3, completed: 3 } },
-  });
-  const conversations = await ownerCall("get_ai_visibility_results", {
-    runId: id,
-    engines: ["gemini_api", "openai_api"],
-    includeAnswers: true,
-  });
-  const {
-    data: { answers },
-  } = structured(
-    conversations,
-    z.object({
-      data: z.object({
-        answers: z
-          .array(
-            z.looseObject({ observation: z.object({ engine: z.string() }) }),
-          )
-          .length(2),
-      }),
-    }),
-    "get_ai_visibility_results",
-  );
-  for (const answer of answers)
-    expect(answer).toMatchObject({
-      sources: [{ url: "https://provider-evidence.example/guide" }],
-      consultedSources: [
-        { value: "https://provider-evidence.example/consulted" },
-      ],
-    });
-  expect(
-    answers.find(({ observation }) => observation.engine === "openai_api"),
-  ).toMatchObject({
-    followup: {
-      modelVerification: {
-        status: "verified",
-        originalModel: "openai/gpt-6.1-terra-20261026",
-        originalProvider: "OpenAI",
-        followupModel: "openai/gpt-6.1-terra-20261026",
-        followupProvider: "OpenAI",
-      },
-    },
-  });
 }

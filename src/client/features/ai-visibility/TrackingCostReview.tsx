@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import {
   keepPreviousData,
   queryOptions,
@@ -8,6 +8,7 @@ import {
 } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
 import { FormDialog } from "@/client/components/FormDialog";
+import { Checkbox } from "@/client/components/ui/checkbox";
 import { Button } from "@/client/components/ui/button";
 import {
   Field,
@@ -66,11 +67,13 @@ const costEstimateQueryOptions = ({
   mode,
   scheduleInterval,
   promptIds,
+  experiment,
 }: {
   projectId: string;
   mode: "check" | "schedule";
   scheduleInterval: AiScheduleInterval;
   promptIds?: string[];
+  experiment?: "openai_api";
 }) =>
   queryOptions({
     queryKey: [
@@ -79,12 +82,14 @@ const costEstimateQueryOptions = ({
       mode,
       scheduleInterval,
       promptIds,
+      experiment,
     ],
     queryFn: () =>
       estimateAiVisibilityCost({
         data: {
           projectId,
           promptIds,
+          experiment,
           scheduleInterval: mode === "schedule" ? scheduleInterval : undefined,
         },
       }),
@@ -117,6 +122,7 @@ export function TrackingCostReview({
   tracker,
   mode,
   promptIds,
+  activePromptIds,
   onClose,
   onStarted,
 }: {
@@ -124,6 +130,7 @@ export function TrackingCostReview({
   tracker: AiTracker;
   mode: "check" | "schedule";
   promptIds?: string[];
+  activePromptIds?: string[];
   onClose: () => void;
   onStarted: (run: AiRun | null) => void;
 }) {
@@ -145,19 +152,29 @@ export function TrackingCostReview({
     scheduleTime,
     scheduleTimeEdited,
   );
+  const scheduling = mode === "schedule";
+  const [includeExperiment, setIncludeExperiment] = useState(false);
+  const experimentHelpId = useId();
+  const selectedIds = promptIds ?? activePromptIds;
+  const canExperiment =
+    !scheduling && tracker.openaiApiEnabled && !!selectedIds?.length;
+  const experiment: "openai_api" | undefined =
+    canExperiment && includeExperiment ? "openai_api" : undefined;
+  const selection = {
+    promptIds: experiment ? selectedIds : promptIds,
+    experiment,
+  } as const;
   const estimate = useQuery({
     ...costEstimateQueryOptions({
       projectId,
       mode,
       scheduleInterval,
-      promptIds,
+      ...selection,
     }),
-    placeholderData: keepPreviousData,
+    placeholderData: scheduling ? keepPreviousData : undefined,
   });
-  const scheduling = mode === "schedule";
   const cost = estimate.data;
-  const { overScheduledCap, pilotBlocked, plannedCostUsd, legacyReady } =
-    reviewCostDecision(cost, tracker, mode);
+  const issue = cost && runQuoteIssue(cost, tracker, scheduling, !!experiment);
   const start = useMutation({
     mutationFn: async () => {
       if (!cost) throw new Error("Review the estimate before starting.");
@@ -176,7 +193,8 @@ export function TrackingCostReview({
         data: {
           projectId,
           maxCostUsd: cost.runNowCostUsd,
-          promptIds,
+          experimentRevision: experiment ? cost.experimentRevision : undefined,
+          ...selection,
         },
       });
     },
@@ -208,15 +226,17 @@ export function TrackingCostReview({
               estimate.isFetching ||
               start.isPending ||
               cost.observations === 0 ||
-              legacyReady === false ||
-              overScheduledCap ||
-              (mode === "check" && pilotBlocked)
+              estimate.isError ||
+              (cost.webReady ?? cost.followupsReady) === false ||
+              !!issue
             }
             onClick={() => start.mutate()}
           >
             {start.isPending && <Loader2 className="size-4 animate-spin" />}
             {mode === "check"
-              ? "Run now"
+              ? experiment
+                ? "Run with experiment"
+                : "Run now"
               : tracker.enabled
                 ? "Save schedule"
                 : "Start tracking"}
@@ -224,6 +244,33 @@ export function TrackingCostReview({
         </>
       }
     >
+      {canExperiment && (
+        <label className="flex items-start gap-3 text-sm">
+          <Checkbox
+            className="mt-0.5"
+            aria-label="Include OpenAI API experiment"
+            aria-describedby={experimentHelpId}
+            checked={includeExperiment}
+            disabled={start.isPending}
+            onCheckedChange={(checked) => {
+              start.reset();
+              setIncludeExperiment(checked);
+            }}
+          />
+          <span>
+            <span className="block font-medium">
+              Include OpenAI API experiment
+            </span>
+            <span id={experimentHelpId} className="text-muted-foreground">
+              Collect fresh web answers and a separate two-turn conversation for{" "}
+              {selectedIds.length === 1
+                ? "this prompt"
+                : `each of the ${selectedIds.length} active prompts`}
+              . This applies to this run only.
+            </span>
+          </span>
+        </label>
+      )}
       {estimate.isPending ? (
         <AiLoading />
       ) : estimate.isError ? (
@@ -248,48 +295,16 @@ export function TrackingCostReview({
                 }}
               />
             )}
-            <Field>
-              <FieldLabel>
-                {scheduling ? "Estimated cost per run" : "Estimated cost"}
-              </FieldLabel>
-              <span className="text-2xl font-semibold tabular-nums">
-                {cost.followupCount || cost.geminiApi || cost.openaiApi
-                  ? followupCostUsd(plannedCostUsd)
-                  : aiMoney(plannedCostUsd)}
-              </span>
-              <FieldDescription>
-                {/* No per-answer price: engines cost different amounts. */}
-                {scheduling && pilotBlocked
-                  ? "Estimate for the series ready for scheduled tracking."
-                  : `${cost.observations} ${cost.observations === 1 ? "answer" : "answers"}${scheduling ? ` · about ${aiMoney(pilotBlocked ? plannedCostUsd * cost.checksPerMonth : cost.monthlyCostUsd)} a month (${cost.checksPerMonth} ${cost.checksPerMonth === 1 ? "run" : "runs"})` : cost.followupCount ? "" : ` · live answers, ready in ${aiLiveRunDuration(cost.observations)}`}`}
-              </FieldDescription>
-              {scheduling &&
-                tracker.followupsEnabled &&
-                tracker.followupsMaxCostUsd != null && (
-                  <FieldDescription>
-                    The maximum estimated cost per check is{" "}
-                    {followupCostUsd(tracker.followupsMaxCostUsd)} USD.
-                  </FieldDescription>
-                )}
-              {/* Pausing keeps the next check, so only a tracker never scheduled has none. */}
-              {!scheduling && tracker.nextCheckAt && (
-                <FieldDescription>
-                  Your scheduled tracking doesn't change.
-                </FieldDescription>
-              )}
-            </Field>
+            <ReviewCostField
+              cost={cost}
+              tracker={tracker}
+              scheduling={scheduling}
+              experiment={!!experiment}
+            />
             <FollowupCostDetails estimate={cost} manual={mode === "check"} />
-            {pilotBlocked && (
-              <p className="text-sm text-muted-foreground">
-                {mode === "schedule"
-                  ? "Scheduled runs skip API series that are unavailable or exceed their approved cost. Eligible series and web tracking can still run."
-                  : "Review API availability and approved costs in Tracking settings before starting this check."}
-              </p>
-            )}
-            {overScheduledCap && legacyReady !== false && (
-              <p className="text-sm text-muted-foreground">
-                Review and approve the new cost in Tracking settings before
-                scheduling this check.
+            {issue && (
+              <p role="alert" className="text-sm text-muted-foreground">
+                {issue}
               </p>
             )}
             {start.error && <AiQueryError error={start.error} />}
@@ -300,49 +315,87 @@ export function TrackingCostReview({
   );
 }
 
-function reviewCostDecision(
-  cost: AiCostEstimate | undefined,
+function runQuoteIssue(
+  cost: AiCostEstimate,
   tracker: AiTracker,
-  mode: "check" | "schedule",
+  scheduling: boolean,
+  experiment: boolean,
 ) {
-  // Run now collects live answers; scheduled runs use the cheaper queue.
-  const pilot = cost?.geminiApi ?? cost?.openaiApi;
-  const overScheduledCap =
-    mode === "schedule" &&
-    Boolean(tracker.followupsEnabled) &&
-    (pilot?.legacyScheduledUsd ?? cost?.costUsd ?? 0) >
-      (tracker.followupsMaxCostUsd ?? 0);
-  const apiQuotes = [
-    {
-      enabled: tracker.geminiApiEnabled,
-      quote: cost?.geminiApi,
-      max: tracker.geminiApiMaxCostUsd,
-    },
-    {
-      enabled: tracker.openaiApiEnabled,
-      quote: cost?.openaiApi,
-      max: tracker.openaiApiMaxCostUsd,
-    },
-  ].filter(({ enabled }) => enabled);
-  const pilotBlocked = apiQuotes.some(
-    ({ quote, max }) =>
-      !quote?.ready ||
-      quote.estimatedUsd == null ||
-      quote.estimatedUsd > (max ?? 0),
+  const api = cost.openaiApi;
+  if (cost.geminiApi || (api && !experiment))
+    return "This estimate includes an unrequested API. Refresh the page before continuing.";
+  if (
+    experiment &&
+    (!cost.experimentRevision ||
+      !api?.ready ||
+      api.estimatedUsd == null ||
+      api.estimatedUsd <= 0 ||
+      api.approvalRequired !== false)
+  )
+    return "Review OpenAI API availability and your spending limit in Tracking settings, or uncheck the experiment to run web tracking only.";
+  if (
+    scheduling &&
+    tracker.followupsEnabled &&
+    cost.costUsd > (tracker.followupsMaxCostUsd ?? 0)
+  )
+    return "Review and approve the new cost in Tracking settings before scheduling this check.";
+  return null;
+}
+
+function ReviewCostField({
+  cost,
+  tracker,
+  scheduling,
+  experiment,
+}: {
+  cost: AiCostEstimate;
+  tracker: AiTracker;
+  scheduling: boolean;
+  experiment: boolean;
+}) {
+  const monthly = `about ${aiMoney(cost.monthlyCostUsd)} a month (${cost.checksPerMonth} ${cost.checksPerMonth === 1 ? "run" : "runs"})`;
+  const plannedCostUsd = scheduling ? cost.costUsd : cost.runNowCostUsd;
+  return (
+    <Field>
+      <FieldLabel>
+        {scheduling ? "Estimated cost per run" : "Estimated cost"}
+      </FieldLabel>
+      <span className="text-2xl font-semibold tabular-nums">
+        {cost.followupCount || cost.geminiApi || cost.openaiApi
+          ? followupCostUsd(plannedCostUsd)
+          : aiMoney(plannedCostUsd)}
+      </span>
+      <FieldDescription>
+        {/* No per-answer price: engines cost different amounts. */}
+        {cost.observations} {cost.observations === 1 ? "answer" : "answers"}
+        {scheduling
+          ? ` · web tracking only · ${monthly}`
+          : experiment
+            ? cost.openaiApi?.ready
+              ? " · includes the selected experiment"
+              : " · experiment price unavailable"
+            : ` · web tracking only, ready in ${aiLiveRunDuration(cost.observations)}`}
+      </FieldDescription>
+      {scheduling &&
+        tracker.followupsEnabled &&
+        tracker.followupsMaxCostUsd != null && (
+          <FieldDescription>
+            The maximum estimated cost per check is{" "}
+            {followupCostUsd(tracker.followupsMaxCostUsd)} USD.
+          </FieldDescription>
+        )}
+      {!scheduling && experiment && (
+        <FieldDescription>
+          {tracker.enabled ? "Schedule unchanged." : "Schedule paused."} Web
+          tracking for all active prompts would cost {monthly}
+          {tracker.enabled ? "." : " if enabled."}
+        </FieldDescription>
+      )}
+      {!scheduling && !experiment && tracker.nextCheckAt && (
+        <FieldDescription>
+          Your scheduled tracking doesn't change.
+        </FieldDescription>
+      )}
+    </Field>
   );
-  const excludedUsd = apiQuotes.reduce(
-    (sum, { quote, max }) =>
-      quote?.estimatedUsd != null &&
-      (!quote.ready || quote.estimatedUsd > (max ?? 0))
-        ? sum + quote.estimatedUsd
-        : sum,
-    0,
-  );
-  const plannedCostUsd =
-    mode === "check"
-      ? (cost?.runNowCostUsd ?? 0)
-      : Math.max(0, (cost?.costUsd ?? 0) - excludedUsd);
-  const legacyReady =
-    cost?.webReady ?? pilot?.legacyReady ?? cost?.followupsReady;
-  return { overScheduledCap, pilotBlocked, plannedCostUsd, legacyReady };
 }

@@ -37,6 +37,7 @@ const routerRequest = z.object({
 });
 const dataforseoRequest = z.tuple([z.object({ keyword: z.string() })]);
 let collectionCalls = 0;
+const routerUsage = { quotes: 0, turns: 0 };
 
 createServer(async (req, res) => {
   function json(data: unknown, statusCode = 200) {
@@ -46,6 +47,7 @@ createServer(async (req, res) => {
 
   const path = req.url ?? "";
   if (path === "/health") return json({ ready: true });
+  if (path === "/router-usage") return json(routerUsage);
   if (path === "/usage") return json(collectionCalls);
   if (
     path === "/v3/backlinks/referring_domains/live" ||
@@ -64,6 +66,7 @@ createServer(async (req, res) => {
     });
   const catalog = path.match(/^\/api\/v1\/models\/(.+)\/endpoints$/);
   if (catalog) {
+    routerUsage.quotes++;
     const model = catalog[1];
     const profile = profiles.get(model);
     if (!profile) return json({}, 404);
@@ -93,6 +96,7 @@ createServer(async (req, res) => {
   for await (const chunk of req) raw += chunk;
   const parsed: unknown = raw ? JSON.parse(raw) : null;
   if (path === "/api/v1/responses") {
+    routerUsage.turns++;
     const request = routerRequest.safeParse(parsed);
     if (!request.success) return json({}, 400);
     const body = request.data;

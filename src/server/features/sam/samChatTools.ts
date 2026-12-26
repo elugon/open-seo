@@ -145,6 +145,7 @@ function adaptMcpTool<Shape extends ZodRawShape>(
   def: McpToolDefinition<Shape>,
   context: ToolContext,
   projectId: string,
+  objectInput?: z.ZodObject,
 ): Tool {
   const { projectId: _projectIdSchema, ...modelShape } = def.config.inputSchema;
   const bindsProject = "projectId" in def.config.inputSchema;
@@ -152,7 +153,12 @@ function adaptMcpTool<Shape extends ZodRawShape>(
 
   return tool({
     description: def.config.description,
-    inputSchema: z.object(bindsProject ? modelShape : def.config.inputSchema),
+    // Keep strict argument validation when binding the project to a full schema.
+    inputSchema: objectInput
+      ? bindsProject
+        ? objectInput.omit({ projectId: true })
+        : objectInput
+      : z.object(bindsProject ? modelShape : def.config.inputSchema),
     execute: async (args) => {
       // Reconstruct the handler's validated arg shape by injecting the session
       // projectId that we stripped from the model-facing schema above.
@@ -277,12 +283,12 @@ export function buildSamMcpTools(
     definition: McpToolDefinition<Shape>,
   ) => adaptMcpTool(definition, toolContext, projectId);
 
-  // The GA4 tools define inputSchema as a built ZodObject instead of a raw
+  // Some tools define inputSchema as a built ZodObject instead of a raw
   // shape; unwrap it so the same adapter (projectId stripping included) applies.
   type AnyMcpHandler = McpToolDefinition<ZodRawShape>["handler"];
   const adaptObjectTool = (definition: {
     name: string;
-    config: { description: string; inputSchema: { shape: ZodRawShape } };
+    config: { description: string; inputSchema: z.ZodObject };
     handler: (args: never, context: ToolContext) => Promise<CallToolResult>;
   }) => {
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- same arg shape; the adapter rebuilds z.object from the unwrapped shape before calling it
@@ -298,6 +304,7 @@ export function buildSamMcpTools(
       },
       toolContext,
       projectId,
+      definition.config.inputSchema,
     );
   };
 
@@ -329,22 +336,26 @@ export function buildSamMcpTools(
     get_backlinks_profile: adaptTool(getBacklinksProfileTool),
     get_serp_results: adaptTool(getSerpResultsTool),
     search_serp_locations: adaptTool(searchSerpLocationsTool),
-    get_ai_visibility_tracker: adaptTool(getAiVisibilityTrackerTool),
-    generate_ai_visibility_prompts: adaptTool(generateAiVisibilityPromptsTool),
-    research_ai_visibility_prompts: adaptTool(researchAiVisibilityPromptsTool),
-    complete_ai_research_setup: adaptTool(completeAiResearchSetupTool),
+    get_ai_visibility_tracker: adaptObjectTool(getAiVisibilityTrackerTool),
+    generate_ai_visibility_prompts: adaptObjectTool(
+      generateAiVisibilityPromptsTool,
+    ),
+    research_ai_visibility_prompts: adaptObjectTool(
+      researchAiVisibilityPromptsTool,
+    ),
+    complete_ai_research_setup: adaptObjectTool(completeAiResearchSetupTool),
     update_ai_research_keywords: adaptTool(updateAiResearchKeywordsTool),
     explore_prompt: adaptTool(explorePromptTool),
-    save_ai_visibility_tracker: adaptTool(saveAiVisibilityTrackerTool),
-    estimate_ai_visibility_cost: adaptTool(estimateAiVisibilityCostTool),
-    set_ai_visibility_schedule: adaptTool(setAiVisibilityScheduleTool),
-    run_ai_visibility_check: adaptTool(runAiVisibilityCheckTool),
-    get_ai_visibility_run: adaptTool(getAiVisibilityRunTool),
-    get_ai_visibility_results: adaptTool(getAiVisibilityResultsTool),
-    get_ai_visibility_answer: adaptTool(getAiVisibilityAnswerTool),
-    get_ai_visibility_sources: adaptTool(getAiVisibilitySourcesTool),
-    get_ai_visibility_trend: adaptTool(getAiVisibilityTrendTool),
-    export_ai_visibility_data: adaptTool(exportAiVisibilityDataTool),
+    save_ai_visibility_tracker: adaptObjectTool(saveAiVisibilityTrackerTool),
+    estimate_ai_visibility_cost: adaptObjectTool(estimateAiVisibilityCostTool),
+    set_ai_visibility_schedule: adaptObjectTool(setAiVisibilityScheduleTool),
+    run_ai_visibility_check: adaptObjectTool(runAiVisibilityCheckTool),
+    get_ai_visibility_run: adaptObjectTool(getAiVisibilityRunTool),
+    get_ai_visibility_results: adaptObjectTool(getAiVisibilityResultsTool),
+    get_ai_visibility_answer: adaptObjectTool(getAiVisibilityAnswerTool),
+    get_ai_visibility_sources: adaptObjectTool(getAiVisibilitySourcesTool),
+    get_ai_visibility_trend: adaptObjectTool(getAiVisibilityTrendTool),
+    export_ai_visibility_data: adaptObjectTool(exportAiVisibilityDataTool),
     create_rank_tracker: adaptTool(createRankTrackerTool),
     get_rank_tracker: adaptTool(getRankTrackerTool),
     get_rank_history: adaptTool(getRankHistoryTool),

@@ -1,6 +1,14 @@
 import { usdMicros } from "@/shared/ai-visibility";
-import { sort } from "remeda";
-import type { AiTrackerPatch } from "@/types/schemas/ai-visibility";
+import { sha256Hex } from "@/server/lib/audit/ids";
+import {
+  followupQuestion,
+  followupVersion,
+} from "./aiVisibilityFollowupQuestion";
+import { sort, sortBy } from "remeda";
+import type {
+  AiTrackerPatch,
+  RunAiCheckInput,
+} from "@/types/schemas/ai-visibility";
 import {
   AI_DEFAULT_TOPIC,
   AI_PROMPT_LIMIT,
@@ -54,7 +62,23 @@ export function aiTopics(config: ConfigurationRows): string[] {
 }
 
 /** The prompts and engines a check collects: every answer it pays for. */
-export function aiScope(config: ConfigurationRows, promptIds?: string[]) {
+export function aiScope(
+  config: ConfigurationRows,
+  promptIds?: string[],
+  experiment?: RunAiCheckInput["experiment"],
+) {
+  if (experiment !== undefined) {
+    if (experiment !== "openai_api" || !config.tracker.openaiApiEnabled)
+      throw new AiVisibilityError(
+        "PROVIDER_NOT_CONFIGURED",
+        "Only an approved manual OpenAI API experiment can collect conversations.",
+      );
+    if (!promptIds?.length)
+      throw new AiVisibilityError(
+        "INVALID_PROMPT_SELECTION",
+        "Select active prompts explicitly for an OpenAI API experiment.",
+      );
+  }
   const active = activeAiPrompts(config);
   if (promptIds?.some((id) => !active.some((p) => p.id === id)))
     throw new AiVisibilityError(
@@ -67,10 +91,40 @@ export function aiScope(config: ConfigurationRows, promptIds?: string[]) {
       : active,
     engines: [
       ...trackerEngines(config.tracker),
-      ...(config.tracker.geminiApiEnabled ? (["gemini_api"] as const) : []),
-      ...(config.tracker.openaiApiEnabled ? (["openai_api"] as const) : []),
+      ...(experiment ? [experiment] : []),
     ],
   };
+}
+
+// A price ceiling alone cannot detect an equally priced engine, prompt or brand swap.
+export async function aiExperimentRevision(
+  { tracker }: ConfigurationRows,
+  scope: ReturnType<typeof aiScope>,
+  project: {
+    name: string;
+    brandName: string | null;
+    domain: string | null;
+  } | null,
+) {
+  if (!project?.domain)
+    throw new AiVisibilityError(
+      "PROJECT_NOT_FOUND",
+      "Set the project website before an experiment.",
+    );
+  return sha256Hex(
+    JSON.stringify([
+      tracker.id,
+      tracker.locationCode,
+      tracker.languageCode,
+      scope.engines,
+      sortBy(scope.prompts, (p) => p.id).map(({ id, text }) => [id, text]),
+      followupVersion,
+      followupQuestion(tracker.languageCode, {
+        name: ownBrandName(project),
+        domain: project.domain,
+      }),
+    ]),
+  );
 }
 
 /** The project's own brand, then its competitors, from shared project context. */

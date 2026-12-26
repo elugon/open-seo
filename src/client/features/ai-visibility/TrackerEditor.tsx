@@ -96,6 +96,7 @@ export function TrackerEditor({
     followupsEnabled: state.tracker?.followupsEnabled ?? false,
     geminiApiEnabled: state.tracker?.geminiApiEnabled ?? false,
     openaiApiEnabled: state.tracker?.openaiApiEnabled ?? false,
+    renewOpenaiLimit: false,
     ...(state.tracker
       ? {
           locationCode: state.tracker.locationCode,
@@ -138,8 +139,9 @@ export function TrackerEditor({
               Boolean(state.tracker?.geminiApiEnabled)
                 ? { geminiApiEnabled: draft.geminiApiEnabled }
                 : {}),
-              ...(draft.openaiApiEnabled !==
-              Boolean(state.tracker?.openaiApiEnabled)
+              ...(draft.renewOpenaiLimit ||
+              draft.openaiApiEnabled !==
+                Boolean(state.tracker?.openaiApiEnabled)
                 ? { openaiApiEnabled: draft.openaiApiEnabled }
                 : {}),
             }),
@@ -204,9 +206,7 @@ export function TrackerEditor({
         {!adding && !review && schedule}
         {!state.providerConfigured && (
           <p className="rounded-lg bg-muted px-4 py-3 text-sm">
-            {state.tracker?.followupsEnabled ||
-            state.tracker?.geminiApiEnabled ||
-            state.tracker?.openaiApiEnabled
+            {state.tracker?.followupsEnabled
               ? "A provider needed for this tracker is unavailable. Review your settings for details."
               : "An administrator needs to configure the DataForSEO API key before we can collect data."}
           </p>

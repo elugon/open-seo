@@ -215,6 +215,8 @@ export interface AiCapability {
   modelApi: boolean;
 }
 export interface AiRun {
+  /** Engines with a readable completed follow-up, included in tracker history. */
+  explanationEngines?: AiEngine[];
   geminiApi?: GeminiApiProgress;
   openaiApi?: GeminiApiProgress;
   web?: {
@@ -266,6 +268,7 @@ export interface AiTrackerState {
   engines: AiEngine[];
   capabilities: AiCapability[];
   recentRuns: AiRun[];
+  nextBeforeRunId?: string | null;
   providerConfigured: boolean;
 }
 export interface AiResearchedPrompt {
@@ -288,6 +291,7 @@ export interface AiPromptResearchResult {
   prompts: AiResearchedPrompt[];
 }
 export interface AiCostEstimate {
+  experimentRevision?: string;
   geminiApi?: GeminiApiEstimate;
   openaiApi?: GeminiApiEstimate;
   followupCount?: number;

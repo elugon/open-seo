@@ -2,6 +2,7 @@ import { aiEngineIsDiagnosticApi } from "@/shared/ai-visibility";
 import { useId } from "react";
 import { cn } from "cn";
 import { Info, TriangleAlert } from "lucide-react";
+import { followupCostUsd } from "./FollowupCostDetails";
 import { EngineLabel } from "./EngineLabel";
 import { Checkbox } from "@/client/components/ui/checkbox";
 import {
@@ -24,6 +25,7 @@ export type TrackerDraft = {
   followupsEnabled: boolean;
   geminiApiEnabled: boolean;
   openaiApiEnabled: boolean;
+  renewOpenaiLimit: boolean;
   engines: AiEngine[];
   topic: { name: string; prompts: string[] };
 };
@@ -46,22 +48,18 @@ export function TrackerTrackingFields({
   const followupLabelId = useId();
   const followupHelpId = useId();
   const apiId = useId();
+  const apiHelpId = useId();
   const currentMarket =
     value.locationCode === state.tracker?.locationCode &&
     value.languageCode === state.tracker?.languageCode;
   const showFollowups = state.tracker?.followupsEnabled;
-  const apiOptions = [
-    {
-      engine: "gemini_api",
-      field: "geminiApiEnabled",
-      availability: state.geminiApiAvailability,
-    },
-    {
-      engine: "openai_api",
-      field: "openaiApiEnabled",
-      availability: state.openaiApiAvailability,
-    },
-  ] as const;
+  const openai = state.openaiApiAvailability;
+  const showExperiments =
+    openai ||
+    state.tracker?.openaiApiEnabled ||
+    state.tracker?.geminiApiEnabled;
+  const openaiUnavailable =
+    (currentMarket || !state.tracker) && !openai?.available;
   const unavailableFollowups = currentMarket
     ? state.followupAvailability?.filter(
         ({ engine, available }) => value.engines.includes(engine) && !available,
@@ -174,47 +172,94 @@ export function TrackerTrackingFields({
           })
         }
       />
-      {apiOptions.map(({ engine, field, availability }) => {
-        if (!availability && !state.tracker?.[field]) return null;
-        const reason =
-          currentMarket || !state.tracker ? availability?.reason : null;
-        const labelId = `${apiId}-${engine}-label`;
-        const helpId = `${apiId}-${engine}-help`;
-        return (
-          <div
-            key={engine}
-            className="space-y-2 rounded-lg border border-border p-3"
-          >
+      {showExperiments && (
+        <details className="space-y-3 rounded-lg border p-3 text-sm">
+          <summary className="cursor-pointer font-medium">
+            Advanced · Manual experiments
+          </summary>
+          <p className="text-muted-foreground">
+            Scheduled checks and ordinary runs collect web answers only. Saved
+            API explanations remain available in history.
+          </p>
+          {(openai || state.tracker?.openaiApiEnabled) && (
+            <div className="space-y-2">
+              <label className="flex items-start gap-3">
+                <Checkbox
+                  className="mt-0.5"
+                  aria-labelledby={apiId}
+                  aria-describedby={apiHelpId}
+                  checked={value.openaiApiEnabled}
+                  disabled={
+                    disabled || (openaiUnavailable && !value.openaiApiEnabled)
+                  }
+                  onCheckedChange={(checked) =>
+                    onChange({
+                      ...value,
+                      openaiApiEnabled: checked,
+                      renewOpenaiLimit: false,
+                    })
+                  }
+                />
+                <span>
+                  <span id={apiId} className="block font-medium">
+                    Allow OpenAI API experiments
+                  </span>
+                  <span id={apiHelpId} className="text-muted-foreground">
+                    Each experiment requires your confirmation and adds a
+                    separate OpenRouter conversation to a manual run.
+                    {openaiUnavailable && openai?.reason && (
+                      <span className="mt-1 block text-xs">
+                        {openai.reason}
+                      </span>
+                    )}
+                  </span>
+                </span>
+              </label>
+              {value.openaiApiEnabled && state.tracker?.openaiApiEnabled && (
+                <div className="space-y-2 pl-7">
+                  {state.tracker.openaiApiMaxCostUsd != null && (
+                    <p className="text-muted-foreground">
+                      Current API limit per experiment{" "}
+                      {followupCostUsd(state.tracker.openaiApiMaxCostUsd)}
+                    </p>
+                  )}
+                  <label className="flex items-center gap-3">
+                    <Checkbox
+                      checked={value.renewOpenaiLimit}
+                      disabled={disabled || openaiUnavailable}
+                      onCheckedChange={(checked) =>
+                        onChange({ ...value, renewOpenaiLimit: checked })
+                      }
+                    />
+                    Review a new limit for all active prompts
+                  </label>
+                </div>
+              )}
+            </div>
+          )}
+          {state.tracker?.geminiApiEnabled && (
             <label className="flex items-start gap-3">
               <Checkbox
                 className="mt-0.5"
-                aria-labelledby={labelId}
-                aria-describedby={helpId}
-                checked={value[field]}
-                disabled={disabled || Boolean(reason && !value[field])}
+                checked={value.geminiApiEnabled}
+                disabled={disabled || !value.geminiApiEnabled}
                 onCheckedChange={(checked) =>
-                  onChange({ ...value, [field]: checked })
+                  onChange({ ...value, geminiApiEnabled: checked })
                 }
               />
               <span>
-                <span id={labelId} className="block text-sm font-medium">
-                  <EngineLabel engine={engine} />
+                <span className="block font-medium">
+                  Legacy Gemini API permission
                 </span>
-                <span
-                  id={helpId}
-                  className="block text-sm text-muted-foreground"
-                >
-                  Ask the same model to explain its OpenRouter answer. Review
-                  the cost before saving.
-                  {reason && (
-                    <span className="mt-1 block text-xs">{reason}</span>
-                  )}
+                <span className="text-muted-foreground">
+                  Inactive. Uncheck to remove the saved permission. New Gemini
+                  API experiments are unavailable.
                 </span>
               </span>
             </label>
-          </div>
-        );
-      })}
+          )}
+        </details>
+      )}
       {showFollowups && (
         <div className="space-y-2 rounded-lg border border-border p-3">
           <label className="flex items-start gap-3">
