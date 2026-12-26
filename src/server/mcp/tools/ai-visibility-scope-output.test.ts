@@ -3,7 +3,12 @@ import { z } from "zod";
 import * as definitions from "./ai-visibility-tools";
 import { makeToolContext, textContent } from "./tool-test-support";
 const mocks = vi.hoisted(() => ({
-  service: { getResults: vi.fn(), getSources: vi.fn(), getRun: vi.fn() },
+  service: {
+    getResults: vi.fn(),
+    getSources: vi.fn(),
+    getRun: vi.fn(),
+    getAnswer: vi.fn(),
+  },
 }));
 vi.mock("cloudflare:workers", () => ({ env: {} }));
 vi.mock("@/server/features/projects/services/ProjectService", () => ({
@@ -21,6 +26,50 @@ const projectId = "00000000-0000-4000-8000-000000000001";
 const runId = "00000000-0000-4000-8000-000000000002";
 const context = makeToolContext();
 const run = null;
+
+it.each([
+  ["chatgpt", "12 pages cited in the initial answer"],
+  [
+    "openai_api",
+    "12 historical sources for the initial answer (citation status uncertain)",
+  ],
+])(
+  "reports the initial source total on a text-only %s page",
+  async (engine, summary) => {
+    const observationId = "00000000-0000-4000-8000-000000000003";
+    mocks.service.getAnswer.mockResolvedValueOnce({
+      observation: {
+        id: observationId,
+        runId,
+        promptId: "prompt",
+        prompt: "Which app?",
+        topic: "Fitness",
+        branded: false,
+        engine,
+        status: "completed",
+        brands: [],
+        answerStatus: "answered",
+        citationCount: 12,
+        collectedAt: null,
+        error: null,
+      },
+      answerText: "An answer",
+      answerMarkdown: "An answer",
+      sources: [],
+      mentions: [],
+      requestedLocationCode: 2724,
+      requestedLanguageCode: "es",
+      truncated: true,
+      nextCursor: "next",
+    });
+    const result = await definitions.getAiVisibilityAnswerTool.handler(
+      { projectId, observationId },
+      context,
+    );
+    expect(textContent(result)).toContain(summary);
+    expect(textContent(result)).toContain("Next cursor next");
+  },
+);
 
 it.each(["neutral", "branded", "all"] as const)(
   "puts the %s cohort before result and source totals",

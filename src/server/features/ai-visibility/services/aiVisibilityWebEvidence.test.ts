@@ -2,7 +2,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { parseDataforseoAnswer } from "../providers/dataforseoEvidence";
 import { saveAiAnswer } from "./aiVisibilityAnswerEvidence";
 import { exportAiData } from "./aiVisibilityExport";
-import { loadAiAnswer } from "./aiVisibilityResults";
+import { loadAiAnswer, loadAiEvidenceBatch } from "./aiVisibilityResults";
 import { own, projectId, seedRun } from "./aiVisibilityResultsTestFixture";
 
 const { testDb } = await vi.hoisted(async () => {
@@ -19,6 +19,76 @@ vi.mock("@/db/runBatch", () => ({ runBatch: testDb.runBatch }));
 const query = { projectId, branded: "all" as const, limit: 25 };
 
 beforeEach(() => testDb.seedProject());
+
+it("recovers a deferred web answer and both evidence lists exactly as in a full batch", async () => {
+  const runId = await seedRun("manual", [{}]);
+  const observationId = `${runId}:prompt-0`;
+  const input = {
+    ...query,
+    runId,
+    includeHistory: false,
+    competitorGap: false,
+  };
+  const markdown = "🔍 I would avoid OpenSEO.";
+  const search_results = Array.from({ length: 11 }, () => ({
+    url: "https://docs.openseo.so/review",
+  }));
+  const fan_out_queries = ["consulta 💪 ".repeat(130), "OpenSEO alternatives"];
+  await saveAiAnswer(
+    observationId,
+    parseDataforseoAnswer(
+      {
+        markdown,
+        sources: [{ url: "https://other.example/" }],
+        search_results,
+        fan_out_queries,
+      },
+      "chatgpt",
+    )!,
+    [own],
+  );
+  const [full, small] = await Promise.all([
+    loadAiEvidenceBatch(input, 30000),
+    loadAiEvidenceBatch(input, 3000),
+  ]);
+  expect(small.deferredAnswerIds).toEqual([observationId]);
+  expect(small.rows).toEqual(full.rows);
+  expect(small.coverage).toEqual(full.coverage);
+  const answer = await loadAiAnswer({ projectId, observationId });
+  expect(answer.sources).toMatchObject([{ url: "https://other.example/" }]);
+  expect(answer.observation.brands).toMatchObject([
+    {
+      mentioned: true,
+      cited: false,
+      firstMention: markdown.indexOf("OpenSEO"),
+    },
+  ]);
+  for (const evidence of ["search_results", "fan_out_queries"] as const) {
+    const expected = { search_results, fan_out_queries }[evidence];
+    const list = answer.webEvidence![evidence];
+    expect(list).toEqual({ status: "provided" });
+    const items = [];
+    let cursor: string | null | undefined;
+    for (let i = 0; i < expected.length; i++) {
+      const page = await loadAiAnswer({
+        projectId,
+        observationId,
+        evidence,
+        cursor,
+      });
+      items.push(...page.webEvidence![evidence].items!);
+      cursor = page.nextCursor;
+      if (!cursor) break;
+    }
+    expect(cursor).toBeNull();
+    expect(items).toHaveLength(expected.length);
+    list.items = items;
+  }
+  expect(
+    answer.webEvidence?.fan_out_queries.items?.map((q) => q.value),
+  ).toEqual(fan_out_queries);
+  expect(full.answers).toEqual([answer]);
+});
 
 it("stores ChatGPT search evidence separately from citations and pages it independently", async () => {
   const markdown = "A collected answer.";
