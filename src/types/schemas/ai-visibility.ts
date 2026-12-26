@@ -218,10 +218,10 @@ export const aiResultsSchema = aiProjectSchema.extend({
   branded: z.enum(["all", "neutral", "branded"]).default("neutral"),
   cursor: z
     .string()
-    .regex(/^\d+$/)
+    .regex(/^\d+(?:\.[a-f0-9]{64})?$/)
     .nullish()
     .describe(
-      "Omit or null for the first page. Use only a returned nextCursor for another page; do not use the string all.",
+      "Pass nextCursor from the same run and filters, including includeAnswers.",
     ),
   limit: z.number().int().min(1).max(50).default(25),
 });
@@ -231,13 +231,6 @@ export const aiMcpResultsSchema = aiResultsSchema.extend({
     .optional()
     .describe(
       "Return stored conversations in bounded pages. Requires runId and includeHistory=false.",
-    ),
-  cursor: z
-    .string()
-    .regex(/^\d+(?:\.[a-f0-9]{64})?$/)
-    .nullish()
-    .describe(
-      "Pass nextCursor from the same run and filters, including includeAnswers.",
     ),
 });
 /**

@@ -32,7 +32,8 @@ export async function saveAiAnswer(
     values: {
       status: "completed",
       collectedAt: answer.collectedAt ?? new Date().toISOString(),
-      answerMarkdown: answer.answerMarkdown,
+      answerMarkdown: answer.originalMarkdown ?? answer.answerMarkdown,
+      processingVersion: answer.processingVersion ?? null,
       error: null,
     },
     sources: answer.citations.map((citation) => ({

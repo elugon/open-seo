@@ -136,3 +136,76 @@ describe("DataForSEO answer evidence", () => {
     ).toMatchObject({ answerMarkdown: null, citations: [] });
   });
 });
+
+describe("Google AI Mode prose", () => {
+  const read = (
+    markdown: string,
+    engine: "google_ai_mode" | "google_ai_overview" = "google_ai_mode",
+  ) =>
+    parseDataforseoAnswer(
+      { items: [{ type: "ai_overview", markdown }] },
+      engine,
+    );
+  it("keeps a single linked label and gets citations from the original capture", () => {
+    const raw =
+      "📱 **[Inicio del resaltado] Café Fit[Café Fit](https://fit.example/?utm_source=g) [Fin del resaltado]**. [[1]](https://source.example/)";
+    const result = read(raw);
+    expect(result).toMatchObject({
+      originalMarkdown: raw,
+      processingVersion: 1,
+      answerMarkdown:
+        "📱 **[Café Fit](https://fit.example/?utm_source=g)**. [[1]](https://source.example/)",
+      answerText: "📱 Café Fit. ",
+    });
+    expect(result?.citations.map((c) => c.url)).toEqual([
+      "https://fit.example/",
+      "https://source.example/",
+    ]);
+    expect(read(result!.answerMarkdown!)?.answerMarkdown).toBe(
+      result?.answerMarkdown,
+    );
+    expect(read(raw, "google_ai_overview")?.answerMarkdown).toBe(raw);
+    expect(
+      parseDataforseoAnswer({ markdown: raw }, "chatgpt")?.answerMarkdown,
+    ).toBe(raw);
+  });
+  it("removes a highlight boundary next to a link before matching the label", () => {
+    const link = "[Fit](https://a.com/f(o)o)";
+    const result = read(
+      "[Inicio del resaltado] Fit [Fin del resaltado]" + link,
+    );
+    expect(result).toMatchObject({ answerText: "Fit", answerMarkdown: link });
+    expect(read(link)).toMatchObject({
+      answerText: "Fit",
+      answerMarkdown: link,
+    });
+  });
+  it("keeps only the linked copy of a highlighted code span", () => {
+    const link = "[Fit](https://fit.example/)";
+    const raw = "` [Inicio del resaltado] Fit [Fin del resaltado] `" + link;
+    expect(read(raw)).toMatchObject({
+      originalMarkdown: raw,
+      answerMarkdown: link,
+      answerText: "Fit",
+      citations: [{ url: "https://fit.example/" }],
+    });
+  });
+  it("recognizes the exact highlighted span in lists and keeps literal code", () => {
+    const literal =
+      "\n\n```md\nFit[Fit](https://example.org) [Fin del resaltado]\n```\n\n`Fit[Fit](https://example.org)`";
+    expect(
+      read("- ` [Inicio del resaltado] correr [Fin del resaltado] `" + literal)
+        ?.answerMarkdown,
+    ).toBe("- correr" + literal);
+  });
+  it.each([
+    "Fit [Fit](https://a.com) [Fit](https://b.com)",
+    "SuperFit[Fit](https://a.com) Fit[Other](https://a.com)",
+    "a.com[a.com](https://a.com) 1[1](https://a.com)",
+    "https://a.com/Fit[Fit](https://b.com) hi@Fit[Fit](https://c.com)",
+    "Fit![Fit](https://a.com) [![Fit](https://b.com)](https://c.com)",
+    "[Inicio del resaltado](https://a.com) [Fin del resaltado](https://b.com)",
+  ])("leaves ambiguous or protected content alone: %s", (raw) => {
+    expect(read(raw)?.answerMarkdown).toBe(raw);
+  });
+});

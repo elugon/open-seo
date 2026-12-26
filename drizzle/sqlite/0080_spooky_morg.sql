@@ -1,0 +1,1 @@
+ALTER TABLE `ai_observations` ADD `processing_version` integer;

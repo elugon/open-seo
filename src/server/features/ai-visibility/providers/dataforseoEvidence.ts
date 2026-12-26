@@ -1,3 +1,4 @@
+import { answerContent, GOOGLE_MODE_VERSION } from "./answerContent";
 import { z } from "zod";
 import { safeHttpUrl } from "@/shared/safe-url";
 import type { AiEngine, AiWebEvidenceItem } from "@/shared/ai-visibility";
@@ -46,6 +47,9 @@ export interface AiCitation {
 }
 
 export interface ParsedAiAnswer {
+  /** Kept only for storage when the visible answer uses a versioned transform. */
+  originalMarkdown?: string;
+  processingVersion?: number;
   webEvidence?: {
     search_results: AiWebEvidenceItem[] | null;
     fan_out_queries: AiWebEvidenceItem[] | null;
@@ -103,7 +107,12 @@ export function parseDataforseoAnswer(
     markdown = result.markdown ?? null;
     sources = result.sources ?? [];
   }
-  const answer = normalizeAiAnswer(markdown, sources, result.datetime);
+  const answer = normalizeAiAnswer(
+    markdown,
+    sources,
+    result.datetime,
+    engine === "google_ai_mode" ? GOOGLE_MODE_VERSION : undefined,
+  );
   if (engine === "chatgpt") {
     answer.webEvidence = {
       search_results: webEvidenceItems(result.search_results, (entry) => {
@@ -141,12 +150,20 @@ export function normalizeAiAnswer(
   markdown: string | null,
   sources: unknown[],
   datetime?: string | null,
+  processingVersion?: number,
 ): ParsedAiAnswer {
   const cleanMarkdown = markdown ? withoutNul(markdown) : null;
-  const answerText = cleanMarkdown ? markdownToText(cleanMarkdown) : "";
+  const { answerMarkdown, answerText } = answerContent(
+    cleanMarkdown,
+    processingVersion,
+  );
+  const present = !!answerText?.trim();
   return {
-    answerMarkdown: answerText.trim() ? cleanMarkdown : null,
-    answerText: answerText.trim() ? answerText : "",
+    ...(processingVersion && cleanMarkdown && present
+      ? { originalMarkdown: cleanMarkdown, processingVersion }
+      : {}),
+    answerMarkdown: present ? answerMarkdown : null,
+    answerText: present && answerText ? answerText : "",
     citations: citationsFrom(sources),
     collectedAt: dateOrNull(datetime),
   };
@@ -156,7 +173,7 @@ export function normalizeAiAnswer(
  * Pages the answer links to in its text, leaving out images and Google's own
  * links: redirects that hide where they go, and Google Shopping pages.
  */
-function linkedPages(markdown: string): { url: string }[] {
+export function linkedPages(markdown: string): { url: string }[] {
   return Array.from(
     markdown.matchAll(
       /(?<!!)\[(?:[^[\]]|\[[^\]]*\])*\]\((https?:\/\/[^)\s]+)\)/g,
@@ -228,37 +245,6 @@ function dateOrNull(value: string | null | undefined): string | null {
   if (!value) return null;
   const date = new Date(value);
   return Number.isNaN(date.valueOf()) ? null : date.toISOString();
-}
-
-/**
- * Plain answer prose for brand matching. Citation pills (`[1]`, `[example.com]`)
- * are evidence of a source, not a textual mention, so they are removed.
- */
-export function markdownToText(markdown: string): string {
-  return markdown
-    .replace(/!\[[^\]]*\]\([^)\s]*\)/g, "")
-    .replace(
-      /\[((?:[^[\]]|\[[^\]]*\])*)\]\((https?:\/\/[^)\s]+)\)/g,
-      (_, label: string, url: string) =>
-        citationPill(label, url) ? "" : label,
-    )
-    .replace(/\*\*|__|`/g, "")
-    .replace(/^#{1,6}\s+/gm, "")
-    .replace(/^(\s*)[*+-]\s+/gm, "$1");
-}
-
-function citationPill(label: string, url: string): boolean {
-  const text = label
-    .replace(/^\[|\]$/g, "")
-    .trim()
-    .toLowerCase();
-  if (/^\d+$/.test(text)) return true;
-  try {
-    const host = new URL(url).hostname.toLowerCase();
-    return text.replace(/^www\./, "") === host.replace(/^www\./, "");
-  } catch {
-    return false;
-  }
 }
 
 /** Safe, de-duplicated source URLs with tracking parameters removed. */

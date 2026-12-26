@@ -150,6 +150,9 @@ importers:
       maplibre-gl:
         specifier: ^5.24.1
         version: 5.24.1
+      mdast-util-from-markdown:
+        specifier: ^2.0.3
+        version: 2.0.3
       papaparse:
         specifier: ^5.5.3
         version: 5.7.1

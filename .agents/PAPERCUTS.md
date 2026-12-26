@@ -40,6 +40,7 @@ data, or sensitive paths.
 - [ ] `2026-11-11T16:24:29Z` — `claude` — In a fresh worktree, every `/mcp` call on `pnpm dev:agents` answers a 500 HTML page (`Failed query: select "email" from "user"`) until `pnpm db:migrate:local` has run, and the verify-local-mcp skill's Boot step doesn't mention it. Add the migrate command to that Boot step.
 - [ ] `2026-11-11T17:15:51Z` — `claude` — `siteAuditWorkflowPhases.ts`, `siteAuditWorkflowCrawl.ts` and `siteAuditWorkflowCrawl.test.ts` sit within a few lines of the 400-line `eslint/max-lines` cap, so adding one field or one test to the audit workflow fails `pnpm lint` and the change has to be reshaped to fit. Split the Lighthouse phase out of `siteAuditWorkflowPhases.ts` and the crawl tests into two files.
 - [ ] `2026-12-26T15:23:07Z` — `codex` — `pnpm test:e2e:mcp-isolation` on a fresh checkout can time out on “Actions for Isolation Test” because the DataForSEO setup dialog covers Settings. Supply a fixture-only DATAFORSEO_API_KEY in the local Playwright server config or document the prerequisite.
+- [ ] `2026-12-26T18:20:22Z` — `codex` — `pnpm test:e2e:mcp-isolation` can repeatedly return a Vite/Miniflare HTML 500 (fetch failed) on the first API-key read after membership removal. Document how to retry with a fresh connection for each local POST while keeping the HTTP 403 assertion intact.
 
 ## Deferred
 

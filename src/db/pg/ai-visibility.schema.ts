@@ -135,6 +135,8 @@ export const aiObservations = pgTable(
     collectedAt: text("collected_at"),
     // Null on a completed row means the engine gave no answer.
     answerMarkdown: text("answer_markdown"),
+    // Null retains the original rendering and its stored mention offsets.
+    processingVersion: integer("processing_version"),
     searchResultsStatus: text("search_results_status", {
       enum: ["absent", "provided"],
     }),

@@ -1,3 +1,4 @@
+import { verifyGoogleMode } from "./ai-visibility-google-mode-fixture";
 import { seed, verifyEvidenceBatch } from "./ai-visibility-evidence-fixture";
 import { randomUUID } from "node:crypto";
 import { expect, test, type APIRequestContext } from "@playwright/test";
@@ -387,6 +388,12 @@ test("old API permissions require a fresh manual opt-in for OpenAI", async ({
 }) => {
   test.setTimeout(180_000);
   await verifyOpenRouterHttpRun(ownerCall, promptId, projectId, page);
+});
+
+test("Google AI Mode keeps one linked mention and its citation in MCP and the prompt page", async ({
+  page,
+}) => {
+  await verifyGoogleMode(anon, owner.key, page);
 });
 
 test("saves three monthly checks through MCP without starting a baseline", async ({
